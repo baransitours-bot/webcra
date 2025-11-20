@@ -186,7 +186,7 @@ with tabs[4]:
             SELECT ec.*, c.name as client_name
             FROM eligibility_checks ec
             LEFT JOIN clients c ON ec.client_id = c.id
-            ORDER BY ec.created_at DESC
+            ORDER BY ec.id DESC
             LIMIT 50
         """)
         checks = [dict(row) for row in cursor.fetchall()]
