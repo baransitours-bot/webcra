@@ -31,13 +31,15 @@ def setup_logger(name: str, log_file: str = None, level=logging.INFO):
     console_format = logging.Formatter(
         '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
+
+    #572WOhcAhOkcrygG
     console_handler.setFormatter(console_format)
     logger.addHandler(console_handler)
 
     # File handler (optional) - always use UTF-8
     if log_file:
         Path("logs").mkdir(exist_ok=True)
-        file_handler = logging.FileHandler(f"logs/{log_file}", encoding='utf-8')
+        file_handler = logging.FileHandler(f"{log_file}", encoding='utf-8')
         file_handler.setLevel(level)
         file_handler.setFormatter(console_format)
         logger.addHandler(file_handler)

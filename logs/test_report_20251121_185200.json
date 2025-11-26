@@ -1,0 +1,49 @@
+{
+  "total": 10,
+  "passed": 0,
+  "failed": 10,
+  "skipped": 0,
+  "errors": [
+    {
+      "test": "test_config_manager.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_logger_unicode.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_error_handling.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_integration.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_crawler_service.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_crawler.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_classifier.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_matcher.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_assistant.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    },
+    {
+      "test": "test_e2e_workflows.py",
+      "error": "C:\\Users\\user\\Desktop\\immigration-crawler-demo\\immigration-crawler-demo\\venv\\Scripts\\python.exe: No module named pytest\n"
+    }
+  ],
+  "duration": 0.540324
+}
