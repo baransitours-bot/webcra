@@ -359,7 +359,7 @@ with tab3:
                 st.error(f"❌ Error reloading data: {str(e)}")
 
     with col2:
-        if st.button("🗑️ Clear Conversation"):
+        if st.button("🗑️ Clear Conversation" , "qwe"):
             controller.reset_conversation()
             st.session_state['chat_history'] = []
             st.success("✅ Conversation cleared")

@@ -60,7 +60,7 @@ class AssistantEngine:
 
     def _init_retriever(self):
         """Initialize retriever (enhanced if available, else basic)"""
-        use_enhanced = self.config.get('use_enhanced_retrieval', True)
+        use_enhanced = self.config.get('use_enhanced_retrieval', False)
 
         if use_enhanced:
             try:
