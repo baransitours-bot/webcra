@@ -1,5 +1,8 @@
 """
 Crawler Configuration Tab Component
+
+Updated to remove parallel processing options for browser mode.
+Browser mode uses single-threaded sequential processing only.
 """
 
 import streamlit as st
@@ -43,16 +46,16 @@ class ConfigTab:
         return config
 
     @staticmethod
-    def _render_default_config(available_countries):
-        """Render default configuration"""
-        # Get config manager for defaults
-        config_mgr = get_config()
-
-        max_pages_default = config_mgr.get('crawler.max_pages', 50)
-        max_depth_default = config_mgr.get('crawler.max_depth', 3)
-        delay_default = config_mgr.get('crawler.delay', 2.0)
-
-        # Crawler engine mode selector
+    def _render_crawler_mode_selector():
+        """
+        Render crawler mode selector with appropriate information.
+        
+        Browser mode uses single-threaded sequential processing only.
+        No parallel processing options are shown for browser mode.
+        
+        Returns:
+            str: Selected crawler mode ('simple' or 'browser')
+        """
         st.markdown("### 🚀 Crawler Engine")
         crawler_mode = st.radio(
             "Select Crawler Mode",
@@ -63,6 +66,32 @@ class ConfigTab:
 
         # Extract mode value
         crawler_mode_value = 'browser' if 'Browser' in crawler_mode else 'simple'
+        
+        # Show browser mode information (no parallel processing options)
+        if crawler_mode_value == 'browser':
+            st.info("""
+            **Browser Mode Information:**
+            - Uses Playwright for browser automation
+            - Single-threaded sequential processing (thread-safe)
+            - Browser instance reused for performance
+            - Expected rate: 3-5 pages/minute
+            - Requires: `pip install playwright && playwright install chromium`
+            """)
+        
+        return crawler_mode_value
+
+    @staticmethod
+    def _render_default_config(available_countries):
+        """Render default configuration"""
+        # Get config manager for defaults
+        config_mgr = get_config()
+
+        max_pages_default = config_mgr.get('crawler.max_pages', 50)
+        max_depth_default = config_mgr.get('crawler.max_depth', 3)
+        delay_default = config_mgr.get('crawler.delay', 2.0)
+
+        # Crawler engine mode selector (no parallel options for browser mode)
+        crawler_mode_value = ConfigTab._render_crawler_mode_selector()
 
         st.markdown("---")
 
@@ -99,17 +128,8 @@ class ConfigTab:
     def _render_custom_config(available_countries):
         """Render custom configuration"""
 
-        # Crawler engine mode selector
-        st.markdown("### 🚀 Crawler Engine")
-        crawler_mode = st.radio(
-            "Select Crawler Mode",
-            ["⚡ Simple (HTTP) - Fast but may be blocked", "🌐 Browser (Playwright) - Bypasses bot detection"],
-            help="Simple mode: Fast HTTP requests, may get 403 errors.\n"
-                 "Browser mode: Slower but works with sites that block bots (requires Playwright)."
-        )
-
-        # Extract mode value
-        crawler_mode_value = 'browser' if 'Browser' in crawler_mode else 'simple'
+        # Crawler engine mode selector (no parallel options for browser mode)
+        crawler_mode_value = ConfigTab._render_crawler_mode_selector()
 
         st.markdown("---")
         st.markdown("### ⚙️ Crawl Settings")

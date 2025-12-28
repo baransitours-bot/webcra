@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\components\service_status.py
+# hypothesis_version: 6.148.7
+
+['active_jobs', 'available', 'health', 'healthy', 'message', 'running', 'status', 'unavailable']

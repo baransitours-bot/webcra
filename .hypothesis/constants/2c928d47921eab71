@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\assistant\embeddings.py
+# hypothesis_version: 6.148.7
+
+[1.0, 'all', 'all-MiniLM-L6-v2', 'audience', 'category', 'content', 'content_id', 'content_type', 'country', 'current_version', 'data/immigration.db', 'education', 'embedding', 'general', 'general_cache_exists', 'general_content', 'general_embeddings', 'id', 'in_memory_general', 'in_memory_visas', 'key_points', 'latest', 'metadata', 'model_loaded', 'model_name', 'requirements', 'semantic_retriever', 'summary', 'title', 'topics', 'total_embeddings', 'visa', 'visa_cache_exists', 'visa_embeddings', 'visa_type', 'visas', 'work_experience']

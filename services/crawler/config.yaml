@@ -17,6 +17,8 @@ crawling:
   user_agent: "Mozilla/5.0 (compatible; ImmigrationBot/1.0; Research Purpose)"
 
 # Browser automation settings (used when mode="browser")
+# IMPORTANT: Browser mode uses single-threaded sequential processing only.
+# Playwright's sync API is NOT thread-safe and cannot be used with ThreadPoolExecutor.
 browser:
   # Run browser in headless mode (no visible window)
   headless: true
@@ -24,8 +26,26 @@ browser:
   # Browser type: chromium, firefox, or webkit
   browser_type: "chromium"
 
-  # Wait for content to load (milliseconds)
+  # Wait for dynamic content to load (milliseconds)
   page_load_wait: 2000
+  
+  # Timeout settings for browser operations (milliseconds)
+  page_timeout_ms: 20000        # Timeout for page navigation
+  dynamic_wait_ms: 1000         # Wait time for dynamic content
+  browser_launch_timeout_ms: 30000  # Timeout for browser launch
+  
+  # Retry configuration for failed page loads
+  max_retries: 3                # Maximum retry attempts for failed pages
+  retry_base_delay_ms: 1000     # Base delay for exponential backoff (1 second)
+  retry_max_delay_ms: 30000     # Maximum delay between retries (30 seconds)
+  
+  # Performance optimization settings
+  block_resources: true         # Block images, fonts, media for faster loading
+  block_stylesheets: true       # Also block CSS stylesheets
+  smart_wait_enabled: true      # Use smart waiting strategy for dynamic content
+  
+  # User agent for browser mode (more realistic to avoid bot detection)
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
   # Take screenshots on error (for debugging)
   screenshot_on_error: false

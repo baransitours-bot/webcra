@@ -1,6 +1,6 @@
 """
-Assistant Service Page
-Q&A about visa requirements using AI
+Assistant Service Page - Modern Chat Interface
+Clean, minimalist design inspired by ChatGPT and Claude
 """
 
 import streamlit as st
@@ -13,407 +13,429 @@ from datetime import datetime
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-st.set_page_config(page_title="Assistant Service", page_icon="💬", layout="wide")
+st.set_page_config(
+    page_title="Immigration Assistant",
+    page_icon="💬",
+    layout="centered",  # Changed from wide to centered for better chat layout
+    initial_sidebar_state="collapsed"  # Hide sidebar by default for clean look
+)
 
-st.title("💬 Assistant Service")
-st.markdown("Ask questions about visa requirements and immigration processes")
+# Custom CSS for clean chat interface
+st.markdown("""
+<style>
+    /* Hide Streamlit branding */
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
 
-st.markdown("---")
+    /* Constrain content width for better readability */
+    .block-container {
+        max-width: 900px;
+        padding-top: 2rem;
+        padding-bottom: 5rem;
+    }
 
-# Initialize session state for conversation
+    /* Clean header */
+    .main-header {
+        text-align: center;
+        padding: 1rem 0;
+        margin-bottom: 1rem;
+    }
+
+    /* Sources styling */
+    .source-card {
+        background-color: #f8f9fa;
+        padding: 0.75rem;
+        border-radius: 0.5rem;
+        margin: 0.25rem 0;
+        font-size: 0.9rem;
+        border-left: 3px solid #4CAF50;
+    }
+
+    /* Session indicator */
+    .session-indicator {
+        font-size: 0.85rem;
+        color: #666;
+        padding: 0.25rem 0.75rem;
+        background: #f0f0f0;
+        border-radius: 1rem;
+        display: inline-block;
+    }
+
+    /* Better chat message spacing */
+    [data-testid="stChatMessage"] {
+        padding: 0.5rem 0;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# Initialize session state
 if 'chat_history' not in st.session_state:
     st.session_state['chat_history'] = []
 
-# Tabs
-tab1, tab2, tab3 = st.tabs(["💬 Chat", "📜 History", "⚙️ Settings"])
+if 'use_streaming' not in st.session_state:
+    st.session_state['use_streaming'] = True
 
-with tab1:
-    st.subheader("💬 Chat with Assistant")
+if 'current_session_id' not in st.session_state:
+    st.session_state['current_session_id'] = None
+
+if 'session_title' not in st.session_state:
+    st.session_state['session_title'] = None
+
+# ============ CACHED COMPONENTS (PERFORMANCE) ============
+
+@st.cache_resource
+def get_cached_controller():
+    """Cache controller across all sessions"""
+    from services.assistant.interface import AssistantController
+    return AssistantController()
+
+def get_or_create_engine():
+    """Get cached engine from session state"""
+    if 'assistant_engine' not in st.session_state:
+        from services.assistant.engine import AssistantEngine
+        from services.assistant.repository import AssistantRepository
+        from shared.service_config import get_service_config
+
+        config = get_service_config().get_assistant_config()
+        repo = AssistantRepository()
+        st.session_state['assistant_engine'] = AssistantEngine(config, repo)
+        st.session_state['engine_config_hash'] = hash(str(config))
+
+    return st.session_state['assistant_engine']
+
+# ============ SIDEBAR (SETTINGS & INFO) ============
+
+with st.sidebar:
+    st.title("⚙️ Settings")
 
     # Validate setup
-    from services.assistant.interface import AssistantController
-    controller = AssistantController()
-
+    controller = get_cached_controller()
     validation = controller.validate_setup()
-
-    if not validation['ready']:
-        st.error("❌ Assistant is not ready:")
-        for error in validation['errors']:
-            st.error(f"  - {error}")
-        st.info("""
-        **To use the Assistant:**
-        1. Set LLM API key in Settings (page 5)
-        2. Run Crawler to collect data (page 1)
-        3. Run Classifier to extract visas (page 2)
-        """)
-        st.stop()
-
-    # Show readiness
     stats = validation['stats']
-    col1, col2, col3, col4 = st.columns(4)
+
+    # System status (compact)
+    st.markdown("### 📊 System Status")
+
+    if validation['ready']:
+        st.success("✅ Ready")
+    else:
+        st.error("❌ Not Ready")
+        for error in validation['errors']:
+            st.caption(f"• {error}")
+
+    # Stats
+    st.metric("Visa Programs", stats['total_visas'])
+    st.metric("General Content", stats.get('total_general_content', 0))
+
+    st.markdown("---")
+
+    # Session management (compact)
+    st.markdown("### 💾 Sessions")
+
+    # Current session
+    if st.session_state['current_session_id']:
+        session_title = st.session_state.get('session_title', 'Current Session')
+        st.info(f"📝 {session_title[:30]}")
+    else:
+        st.warning("No active session")
+
+    col1, col2 = st.columns(2)
+
     with col1:
-        st.metric("Status", "✅ Ready" if validation['ready'] else "⚠️ Not Ready")
-    with col2:
-        st.metric("Visa Data", stats['total_visas'])
-    with col3:
-        st.metric("General Content", stats.get('total_general_content', 0))
-    with col4:
-        st.metric("LLM", "✅ Available" if stats['llm_available'] else "❌ Not Set")
-
-    st.markdown("---")
-
-    # Load user profile if available
-    user_profile = st.session_state.get('user_profile', None)
-
-    if user_profile:
-        st.info(f"ℹ️ Using profile: {user_profile.get('nationality', 'N/A')}, {user_profile.get('education', 'N/A')}, {user_profile.get('work_experience', 0)} yrs exp")
-        if st.button("🔄 Clear Profile"):
-            st.session_state['user_profile'] = None
+        if st.button("➕ New", use_container_width=True):
+            engine = get_or_create_engine()
+            session_id = engine.create_session(
+                title=f"Chat {datetime.now().strftime('%m/%d %H:%M')}"
+            )
+            st.session_state['current_session_id'] = session_id
+            st.session_state['session_title'] = f"Chat {datetime.now().strftime('%m/%d %H:%M')}"
+            st.session_state['chat_history'] = []
             st.rerun()
-    else:
-        st.info("ℹ️ No profile loaded. Answers will be general. Create a profile in the Matcher page for personalized answers.")
 
-    # Suggested questions
-    with st.expander("💡 Example Questions"):
-        st.markdown("""
-        **General Questions:**
-        - What are the requirements for a work visa in Canada?
-        - How long does it take to process an Australian skilled visa?
-        - What are the fees for UK student visas?
+    with col2:
+        if st.button("📂 Load", use_container_width=True):
+            st.session_state['show_session_loader'] = True
+            st.rerun()
 
-        **Specific Questions:**
-        - Can I apply for a German work visa with a bachelor's degree?
-        - What documents do I need for a UAE business visa?
-        - What is the age limit for Canadian Express Entry?
+    # Session loader (clean design)
+    if st.session_state.get('show_session_loader', False):
+        st.markdown("---")
+        st.markdown("### 📂 Saved Chats")
 
-        **Comparison Questions:**
-        - Compare work visas between Australia and Canada
-        - Which country has the fastest visa processing?
-        - What are the cheapest visa options?
-        """)
+        from services.assistant.chat_repository import ChatRepository
+        chat_repo = ChatRepository()
+        sessions = chat_repo.get_active_sessions(limit=20)
+
+        if sessions:
+            for session in sessions:
+                # Session card
+                with st.container():
+                    # Session info
+                    col1, col2 = st.columns([5, 1])
+
+                    with col1:
+                        # Title and metadata
+                        st.markdown(f"**{session['title']}**")
+
+                        # Format time nicely
+                        from datetime import datetime as dt
+                        try:
+                            updated = dt.fromisoformat(session['updated_at'])
+                            time_str = updated.strftime("%b %d, %I:%M %p")
+                        except:
+                            time_str = session['updated_at'][:16]
+
+                        st.caption(f"{session['message_count']} messages • {time_str}")
+
+                    with col2:
+                        # Load button
+                        if st.button("→", key=f"load_{session['id']}", help="Load chat", use_container_width=True):
+                            # Load session messages
+                            messages = chat_repo.get_session_messages(session['id'])
+                            st.session_state['chat_history'] = [
+                                {
+                                    'role': msg['role'],
+                                    'content': msg['content'],
+                                    'sources': [],  # Sources handled separately
+                                    'timestamp': msg['created_at']
+                                }
+                                for msg in messages
+                            ]
+                            st.session_state['current_session_id'] = session['id']
+                            st.session_state['session_title'] = session['title']
+                            st.session_state['show_session_loader'] = False
+                            st.rerun()
+
+                    st.markdown("<hr style='margin: 0.5rem 0; opacity: 0.3;'>", unsafe_allow_html=True)
+        else:
+            st.info("No saved chats yet. Start a new conversation!")
+
+        # Close button
+        if st.button("← Back", use_container_width=True):
+            st.session_state['show_session_loader'] = False
+            st.rerun()
 
     st.markdown("---")
 
-    # Chat interface
-    st.markdown("### 💬 Conversation")
+    # Advanced settings toggle
+    with st.expander("⚙️ Advanced"):
+        st.session_state['use_streaming'] = st.checkbox(
+            "Stream responses",
+            value=st.session_state.get('use_streaming', True),
+            help="Show response word by word"
+        )
 
+        # Enhanced retrieval
+        from shared.service_config import get_service_config
+        config = get_service_config().get_assistant_config()
+        enhanced = st.checkbox(
+            "Enhanced retrieval",
+            value=config.get('use_enhanced_retrieval', True),
+            help="Use semantic search for better results"
+        )
+
+# ============ MAIN CHAT INTERFACE ============
+
+# Clean header (centered)
+st.markdown('<div class="main-header">', unsafe_allow_html=True)
+st.title("💬 Immigration Assistant")
+if st.session_state['current_session_id']:
+    st.markdown('<div style="text-align: center;"><span class="session-indicator">Session active</span></div>', unsafe_allow_html=True)
+st.caption("Ask anything about visa requirements, immigration processes, and more")
+st.markdown('</div>', unsafe_allow_html=True)
+
+# Check if ready
+if not validation['ready']:
+    st.error("⚠️ System not ready. Please check the sidebar for setup instructions.")
+    st.info("""
+    **Quick Setup:**
+    1. Go to ⚙️ Settings (page 5) → Add your LLM API key
+    2. Go to 🕷️ Crawler (page 1) → Collect immigration data
+    3. Go to 📋 Classifier (page 2) → Extract visa information
+    """)
+    st.stop()
+
+st.markdown("---")
+
+# ============ CHAT MESSAGES DISPLAY ============
+
+# Container for chat messages
+chat_container = st.container()
+
+with chat_container:
     # Display chat history
-    if st.session_state['chat_history']:
-        for i, message in enumerate(st.session_state['chat_history']):
-            if message['role'] == 'user':
-                with st.chat_message("user"):
-                    st.markdown(message['content'])
-            else:  # assistant
-                with st.chat_message("assistant"):
-                    st.markdown(message['content'])
+    for message in st.session_state['chat_history']:
+        role = message['role']
+        content = message['content']
 
-                    # Show sources if available
-                    if 'sources' in message and message['sources']:
-                        with st.expander(f"📚 Sources ({len(message['sources'])})"):
-                            for j, source in enumerate(message['sources'], 1):
-                                source_type = source.get('type', 'unknown')
-                                badge = "🎫 Visa" if source_type == 'visa' else "📄 Guide"
-                                st.markdown(f"**{j}. {badge}:** {source.get('title', 'Unknown')} ({source.get('country', 'Unknown')})")
-                                if 'url' in source:
-                                    st.markdown(f"   [Source]({source['url']})")
-    else:
-        st.info("👋 No messages yet. Ask a question below to get started!")
+        # Use Streamlit's chat_message component for proper layout
+        with st.chat_message(role):
+            st.markdown(content)
 
-    # Chat input
-    st.markdown("---")
+            # Show sources if available (assistant messages only)
+            if role == 'assistant' and 'sources' in message and message['sources']:
+                with st.expander(f"📚 Sources ({len(message['sources'])})", expanded=False):
+                    for source in message['sources']:
+                        source_type = source.get('type', 'unknown')
+                        icon = "🎫" if source_type == "visa" else "📄"
 
-    question = st.text_area(
-        "Your Question:",
-        placeholder="e.g., What are the requirements for a Canadian work visa?",
-        height=100,
-        key="question_input"
+                        st.markdown(f"""
+                        <div class="source-card">
+                            {icon} <strong>{source.get('title', 'Unknown')}</strong><br>
+                            <small>{source.get('country', '')} • {source_type}</small>
+                        </div>
+                        """, unsafe_allow_html=True)
+
+# ============ CHAT INPUT (BOTTOM) ============
+
+# Use chat_input for modern input experience
+user_question = st.chat_input("Ask about visas, requirements, immigration processes...")
+
+if user_question:
+    # Ensure session exists
+    if not st.session_state['current_session_id']:
+        from services.assistant.chat_repository import ChatRepository
+        chat_repo = ChatRepository()
+        session_id = chat_repo.create_session(
+            title=f"Chat {datetime.now().strftime('%b %d, %I:%M %p')}"
+        )
+        st.session_state['current_session_id'] = session_id
+        st.session_state['session_title'] = f"Chat {datetime.now().strftime('%b %d, %I:%M %p')}"
+
+    # Add user message to history
+    st.session_state['chat_history'].append({
+        'role': 'user',
+        'content': user_question,
+        'timestamp': datetime.now().isoformat()
+    })
+
+    # Save user message to database
+    from services.assistant.chat_repository import ChatRepository
+    chat_repo = ChatRepository()
+    chat_repo.save_message(
+        session_id=st.session_state['current_session_id'],
+        role='user',
+        content=user_question
     )
 
-    col1, col2 = st.columns([1, 5])
+    # Get engine
+    engine = get_or_create_engine()
 
-    with col1:
-        if st.button("📤 Send", type="primary", disabled=not question):
+    # Create container for assistant response
+    with chat_container:
+        # Show user message immediately
+        with st.chat_message("user"):
+            st.markdown(user_question)
 
-            # Add user message to history
-            st.session_state['chat_history'].append({
-                'role': 'user',
-                'content': question,
-                'timestamp': datetime.now().isoformat()
-            })
+        # Assistant response
+        with st.chat_message("assistant"):
+            response_placeholder = st.empty()
 
-            # Create response area
-            with st.spinner("🤔 Thinking..."):
+            if st.session_state['use_streaming']:
+                # Streaming mode
+                full_answer = ""
 
-                try:
-                    # Define callbacks
-                    def on_start():
-                        pass  # Can show a spinner or status
+                for chunk in engine.answer_question_stream(user_question):
+                    full_answer += chunk
+                    response_placeholder.markdown(full_answer)
 
-                    def on_complete(result):
-                        # Add assistant response to history
-                        st.session_state['chat_history'].append({
-                            'role': 'assistant',
-                            'content': result.get('answer', 'No answer generated.'),
-                            'sources': result.get('sources', []),
-                            'timestamp': datetime.now().isoformat()
+                # Get sources from last query
+                from services.assistant.query_log_repository import QueryLogRepository
+                query_repo = QueryLogRepository()
+                recent_queries = query_repo.get_recent_queries(limit=1)
+
+                sources = []
+                if recent_queries:
+                    last_query = recent_queries[0]
+
+                    # Handle both JSON strings and already-parsed lists/dicts
+                    visas_context = last_query.get('visas_context', '[]')
+                    if isinstance(visas_context, str):
+                        visas_context = json.loads(visas_context)
+                    elif visas_context is None:
+                        visas_context = []
+
+                    general_context = last_query.get('general_context', '[]')
+                    if isinstance(general_context, str):
+                        general_context = json.loads(general_context)
+                    elif general_context is None:
+                        general_context = []
+
+                    for visa in visas_context:
+                        sources.append({
+                            'type': 'visa',
+                            'title': visa.get('visa_type', 'Unknown'),
+                            'country': visa.get('country', '')
                         })
 
-                    def on_error(error_msg):
-                        st.error(f"❌ Error: {error_msg}")
+                    for content in general_context:
+                        sources.append({
+                            'type': 'general',
+                            'title': content.get('title', 'Unknown'),
+                            'country': content.get('country', '')
+                        })
 
-                    # Get answer
-                    result = controller.chat(
-                        question=question,
-                        user_profile=user_profile,
-                        on_start=on_start,
-                        on_complete=on_complete,
-                        on_error=on_error
-                    )
+                # Add to history with sources
+                st.session_state['chat_history'].append({
+                    'role': 'assistant',
+                    'content': full_answer,
+                    'sources': sources,
+                    'timestamp': datetime.now().isoformat()
+                })
 
-                    # Clear input and rerun to show new message
-                    st.rerun()
+                # Save assistant message to database
+                chat_repo.save_message(
+                    session_id=st.session_state['current_session_id'],
+                    role='assistant',
+                    content=full_answer,
+                    context_visas=visas_context,
+                    context_general=general_context
+                )
 
-                except Exception as e:
-                    st.error(f"❌ Error: {str(e)}")
-
-    with col2:
-        if st.button("🗑️ Clear Conversation", key="clear_conv_main"):
-            st.session_state['chat_history'] = []
-            controller.reset_conversation()
-            st.rerun()
-
-with tab2:
-    st.subheader("📜 Conversation History")
-
-    if not st.session_state['chat_history']:
-        st.info("ℹ️ No conversation history yet.")
-    else:
-        st.markdown(f"**Total Messages:** {len(st.session_state['chat_history'])}")
-
-        st.markdown("---")
-
-        # Display all messages
-        for i, message in enumerate(st.session_state['chat_history'], 1):
-            role = message['role']
-            content = message['content']
-            timestamp = message.get('timestamp', 'Unknown')
-
-            if role == 'user':
-                st.markdown(f"**{i}. User** ({timestamp})")
-                st.info(content)
             else:
-                st.markdown(f"**{i}. Assistant** ({timestamp})")
-                st.success(content)
+                # Non-streaming mode
+                result = engine.ask(user_question)
 
-                # Show sources
-                if 'sources' in message and message['sources']:
-                    with st.expander(f"📚 Sources ({len(message['sources'])})"):
-                        for j, source in enumerate(message['sources'], 1):
-                            st.json(source)
+                response_placeholder.markdown(result['answer'])
 
-            st.markdown("---")
+                # Add to history
+                st.session_state['chat_history'].append({
+                    'role': 'assistant',
+                    'content': result['answer'],
+                    'sources': result.get('sources', []),
+                    'timestamp': datetime.now().isoformat()
+                })
 
-        # Export options
-        st.markdown("### 💾 Export Conversation")
+                # Save assistant message to database
+                chat_repo.save_message(
+                    session_id=st.session_state['current_session_id'],
+                    role='assistant',
+                    content=result['answer']
+                )
 
-        col1, col2 = st.columns(2)
+    # Rerun to show updated chat
+    st.rerun()
 
-        with col1:
-            # Export as JSON
-            history_json = json.dumps(st.session_state['chat_history'], indent=2)
-            st.download_button(
-                "📥 Download as JSON",
-                data=history_json,
-                file_name=f"conversation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
-                mime="application/json"
-            )
+# ============ WELCOME MESSAGE (IF NO CHAT) ============
 
-        with col2:
-            # Export as Markdown
-            markdown_content = f"# Visa Assistant Conversation\n\n"
-            markdown_content += f"**Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-            markdown_content += "---\n\n"
+if not st.session_state['chat_history']:
+    st.markdown("""
+    <div style="text-align: center; padding: 4rem 2rem; color: #666; max-width: 600px; margin: 0 auto;">
+        <h2 style="color: #333; margin-bottom: 1.5rem;">👋 Welcome!</h2>
+        <p style="font-size: 1.05rem; margin-bottom: 2rem; color: #555;">I'm here to help you with immigration questions</p>
+        <div style="text-align: left; display: inline-block;">
+            <p style="font-weight: 600; color: #444; margin-bottom: 0.75rem;">I can assist with:</p>
+            <ul style="list-style: none; padding-left: 0;">
+                <li style="padding: 0.4rem 0;">✅ Visa requirements and eligibility</li>
+                <li style="padding: 0.4rem 0;">✅ Immigration processes and timelines</li>
+                <li style="padding: 0.4rem 0;">✅ Document requirements</li>
+                <li style="padding: 0.4rem 0;">✅ Fees and costs</li>
+                <li style="padding: 0.4rem 0;">✅ Employment and settlement services</li>
+            </ul>
+        </div>
+        <p style="margin-top: 2.5rem; font-size: 1rem; color: #555;"><strong>Ask a question below to get started</strong></p>
+    </div>
+    """, unsafe_allow_html=True)
 
-            for i, message in enumerate(st.session_state['chat_history'], 1):
-                role = message['role'].upper()
-                content = message['content']
-                timestamp = message.get('timestamp', 'Unknown')
-
-                markdown_content += f"## {i}. {role}\n"
-                markdown_content += f"*{timestamp}*\n\n"
-                markdown_content += f"{content}\n\n"
-
-                if message['role'] == 'assistant' and 'sources' in message and message['sources']:
-                    markdown_content += "**Sources:**\n"
-                    for j, source in enumerate(message['sources'], 1):
-                        source_type = source.get('type', 'unknown')
-                        type_label = "Visa" if source_type == 'visa' else "Guide"
-                        markdown_content += f"{j}. [{type_label}] {source.get('title', 'Unknown')} ({source.get('country', 'Unknown')})\n"
-                        if source.get('url'):
-                            markdown_content += f"   URL: {source['url']}\n"
-                    markdown_content += "\n"
-
-                markdown_content += "---\n\n"
-
-            st.download_button(
-                "📄 Download as Markdown",
-                data=markdown_content,
-                file_name=f"conversation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md",
-                mime="text/markdown"
-            )
-
-        # Clear history
-        st.markdown("---")
-        if st.button("🗑️ Clear All History", type="secondary"):
-            st.session_state['chat_history'] = []
-            controller.reset_conversation()
-            st.success("✅ Conversation history cleared")
-            st.rerun()
-
-with tab3:
-    st.subheader("⚙️ Assistant Settings")
-
-    # Show current config
-    config = controller.get_config()
-
-    st.markdown("### 📋 Current Configuration")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.markdown("**Retrieval Settings:**")
-        st.write(f"- Enhanced Retrieval: {config.get('use_enhanced_retrieval', True)}")
-        st.write(f"- Max Visas per Query: {config.get('context', {}).get('max_visas', 5)}")
-        st.write(f"- Max History Items: {config.get('context', {}).get('max_history', 10)}")
-
-    with col2:
-        st.markdown("**System Status:**")
-        stats = controller.get_statistics()
-        st.write(f"- Total Visas: {stats['total_visas']}")
-        st.write(f"- LLM Available: {'✅' if stats['llm_available'] else '❌'}")
-        st.write(f"- Ready: {'✅' if stats['ready'] else '⚠️'}")
-
-    st.markdown("---")
-
-    # LLM Configuration
-    st.markdown("### 🤖 LLM Configuration")
-
-    st.info("""
-    **LLM configuration is managed in the Settings page (page 5).**
-
-    The Assistant uses the same LLM settings as the Classifier:
-    - Provider: OpenRouter or OpenAI
-    - Model: Selected model
-    - API Key: From Settings
-
-    Go to Settings to configure your LLM provider and model.
-    """)
-
-    st.markdown("---")
-
-    # Advanced settings
-    with st.expander("⚙️ Advanced Settings"):
-        st.markdown("**Retrieval Configuration:**")
-
-        new_max_visas = st.number_input(
-            "Max Visas per Query",
-            min_value=1,
-            max_value=20,
-            value=config.get('context', {}).get('max_visas', 5),
-            help="Maximum number of visas to retrieve for context"
-        )
-
-        new_max_history = st.number_input(
-            "Max History Items",
-            min_value=1,
-            max_value=50,
-            value=config.get('context', {}).get('max_history', 10),
-            help="Maximum conversation history items to keep"
-        )
-
-        use_enhanced = st.checkbox(
-            "Use Enhanced Retrieval",
-            value=config.get('use_enhanced_retrieval', True),
-            help="Use semantic search for better context retrieval"
-        )
-
-        if st.button("💾 Save Settings"):
-            # Update config (in real app, this would save to config file)
-            st.success("✅ Settings saved (would update config.yaml in production)")
-            st.info("Note: Restart the application for changes to take full effect")
-
-    st.markdown("---")
-
-    # Data management
-    st.markdown("### 📊 Data Management")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        if st.button("🔄 Reload Data"):
-            try:
-                # Reinitialize controller (reloads data)
-                controller = AssistantController()
-                st.success("✅ Data reloaded successfully")
-            except Exception as e:
-                st.error(f"❌ Error reloading data: {str(e)}")
-
-    with col2:
-        if st.button("🗑️ Clear Conversation", key="clear_conv_settings"):
-            controller.reset_conversation()
-            st.session_state['chat_history'] = []
-            st.success("✅ Conversation cleared")
-
-    st.markdown("---")
-
-    # Help and tips
-    with st.expander("💡 Tips for Better Answers"):
-        st.markdown("""
-        **Ask Specific Questions:**
-        - Instead of "Tell me about visas", ask "What are the requirements for a Canadian work visa?"
-        - Include country names, visa types, and specific criteria
-
-        **Provide Context:**
-        - Load your profile in the Matcher page for personalized answers
-        - Mention your education, experience, nationality in questions
-
-        **Follow Up:**
-        - The assistant remembers conversation history
-        - You can ask follow-up questions like "What about fees?" or "How long does it take?"
-
-        **Compare Options:**
-        - Ask comparative questions like "Compare work visas between Canada and Australia"
-        - Request recommendations: "Which visa is best for software engineers?"
-
-        **Data Quality:**
-        - More visa data = better answers
-        - Run Crawler regularly to keep data updated
-        - Use Classifier to extract structured information
-        """)
-
-    st.markdown("---")
-
-    # Troubleshooting
-    with st.expander("🔧 Troubleshooting"):
-        st.markdown("""
-        **"LLM not configured" error:**
-        - Go to Settings (page 5)
-        - Enter your OpenRouter or OpenAI API key
-        - Select a model
-
-        **"No visa data found" error:**
-        - Run Crawler (page 1) to collect data
-        - Run Classifier (page 2) to extract visas
-        - Check Database (page 6) to verify data
-
-        **Poor quality answers:**
-        - Ensure Classifier has processed pages
-        - Check that you have enough visa data
-        - Try asking more specific questions
-        - Provide user profile for personalized answers
-
-        **Slow responses:**
-        - Some LLM models are slower than others
-        - Try a faster model like "google/gemini-2.0-flash-001:free"
-        - Reduce max_visas in advanced settings
-        """)
+# Footer (minimal)
+st.markdown("<br><br>", unsafe_allow_html=True)

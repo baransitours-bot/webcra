@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\models.py
+# hypothesis_version: 6.148.7
+
+[0.0, 100.0, 100, 500, 'Current job status', 'JobStatusResponse', 'Maximum crawl depth', 'cancelled', 'completed', 'failed', 'pending', 'running']

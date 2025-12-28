@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\components\results_tab.py
+# hypothesis_version: 6.148.7
+
+[150, 400, 500, ', ', '---', '...', 'All', 'Cards', 'Classified', 'Content', 'Content Size', 'Countries', 'Country', 'Crawled', 'Filter by Country', 'N/A', 'Page', 'Pages Crawled', 'Search Title/URL', 'Status', 'Table', 'Title', 'Total Content', 'Total Pages', 'Total in DB', 'URL', 'Unclassified', 'Version', 'View Mode', 'application/json', 'content', 'countries', 'country', 'crawled_at', 'crawled_pages.csv', 'crawler_results', 'db_page_crawler', 'db_search_crawler', 'db_view_mode_crawler', 'pages_crawled', 'results', 'status', 'text/csv', 'title', 'unknown', 'url', 'version', '⏳', '✅', '💾 Database View', '📊 Crawling Results', '🔄 Current Run']

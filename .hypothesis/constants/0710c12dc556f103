@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\components\config_tab.py
+# hypothesis_version: 6.148.7
+
+[0.5, 2.0, 10.0, 500, '### 🚀 Crawler Engine', '---', 'Browser', 'Configuration Mode', 'Countries to crawl', 'Custom Configuration', 'Max Crawl Depth', 'Select Countries', 'Select Crawler Mode', 'browser', 'canada', 'countries', 'crawler.delay', 'crawler.max_depth', 'crawler.max_pages', 'crawler_config', 'crawler_mode', 'custom', 'default', 'max_depth', 'max_pages', 'mode', 'request_delay', 'simple']

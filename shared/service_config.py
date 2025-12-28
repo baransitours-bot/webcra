@@ -96,6 +96,9 @@ class ServiceConfigLoader:
         # Load from ConfigManager (DB > YAML defaults)
         service_config = self.config_mgr.get_dict_config('crawler_config', service='crawler', default={})
 
+        # Get browser-specific configuration
+        browser_config = service_config.get('browser', {})
+        
         config = {
             'crawling': {
                 'max_depth': self.config_mgr.get('crawler.max_depth', 3),
@@ -108,7 +111,23 @@ class ServiceConfigLoader:
             },
             'keywords': self.config_mgr.get_list_config('keywords', []),
             'download_extensions': service_config.get('download_extensions', ['.pdf', '.doc', '.docx', '.xlsx']),
-            'exclude_patterns': service_config.get('exclude_patterns', ['/news/', '/media/', '/contact/', '/about/'])
+            'exclude_patterns': service_config.get('exclude_patterns', ['/news/', '/media/', '/contact/', '/about/']),
+            # Browser-specific configuration (single-threaded, no parallel processing)
+            'browser': {
+                'headless': browser_config.get('headless', True),
+                'browser_type': browser_config.get('browser_type', 'chromium'),
+                'page_load_wait': browser_config.get('page_load_wait', 2000),
+                'screenshot_on_error': browser_config.get('screenshot_on_error', False),
+                # Timeout settings for browser operations
+                'page_timeout_ms': browser_config.get('page_timeout_ms', 20000),
+                'dynamic_wait_ms': browser_config.get('dynamic_wait_ms', 1000),
+                'browser_launch_timeout_ms': browser_config.get('browser_launch_timeout_ms', 30000),
+                # User agent for browser mode
+                'user_agent': browser_config.get(
+                    'user_agent',
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+                ),
+            }
         }
 
         return config

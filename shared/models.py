@@ -102,6 +102,66 @@ class Visa:
             'created_at': self.created_at
         }
 
+    def validate(self) -> List[str]:
+        """
+        Validate visa data for correctness.
+
+        Returns:
+            List of validation error messages (empty if valid)
+        """
+        errors = []
+
+        # Required fields
+        if not self.visa_type or not self.visa_type.strip():
+            errors.append("visa_type is required and cannot be empty")
+
+        if not self.country or not self.country.strip():
+            errors.append("country is required and cannot be empty")
+
+        # Category validation (if provided)
+        valid_categories = ['work', 'study', 'family', 'tourist', 'business', 'residence', 'skilled', '']
+        if self.category and self.category.lower() not in valid_categories:
+            errors.append(f"category must be one of {valid_categories}, got '{self.category}'")
+
+        # Requirements validation
+        if self.requirements:
+            if not isinstance(self.requirements, dict):
+                errors.append("requirements must be a dictionary")
+            else:
+                # Validate age range if provided
+                age = self.requirements.get('age', {})
+                if age and isinstance(age, dict):
+                    min_age = age.get('min')
+                    max_age = age.get('max')
+                    if min_age is not None and max_age is not None:
+                        if not (0 <= min_age < max_age <= 150):
+                            errors.append(f"invalid age range: min={min_age}, max={max_age}")
+
+        # Fees validation
+        if self.fees and not isinstance(self.fees, dict):
+            errors.append("fees must be a dictionary")
+
+        # Documents validation
+        if self.documents_required and not isinstance(self.documents_required, list):
+            errors.append("documents_required must be a list")
+
+        # Source URLs validation
+        if self.source_urls:
+            if not isinstance(self.source_urls, list):
+                errors.append("source_urls must be a list")
+            elif not all(isinstance(url, str) for url in self.source_urls):
+                errors.append("all source_urls must be strings")
+
+        # Version validation
+        if self.version < 1:
+            errors.append(f"version must be >= 1, got {self.version}")
+
+        return errors
+
+    def is_valid(self) -> bool:
+        """Check if visa data is valid"""
+        return len(self.validate()) == 0
+
     # Helper properties for easy access
     @property
     def age_range(self) -> str:
@@ -251,6 +311,60 @@ class GeneralContent:
             'created_at': self.created_at
         }
 
+    def validate(self) -> List[str]:
+        """
+        Validate general content data for correctness.
+
+        Returns:
+            List of validation error messages (empty if valid)
+        """
+        errors = []
+
+        # Required fields
+        if not self.country or not self.country.strip():
+            errors.append("country is required and cannot be empty")
+
+        if not self.title or not self.title.strip():
+            errors.append("title is required and cannot be empty")
+
+        if not self.content_type or not self.content_type.strip():
+            errors.append("content_type is required and cannot be empty")
+
+        # Content type validation
+        valid_types = ['guide', 'faq', 'process', 'requirements', 'timeline', 'overview',
+                       'employment', 'healthcare', 'benefits', 'education']
+        if self.content_type and self.content_type.lower() not in valid_types:
+            errors.append(f"content_type must be one of {valid_types}, got '{self.content_type}'")
+
+        # Key points validation
+        if self.key_points and not isinstance(self.key_points, list):
+            errors.append("key_points must be a list")
+
+        # Application links validation
+        if self.application_links:
+            if not isinstance(self.application_links, list):
+                errors.append("application_links must be a list")
+            else:
+                for i, link in enumerate(self.application_links):
+                    if not isinstance(link, dict):
+                        errors.append(f"application_links[{i}] must be a dict with 'title' and 'url'")
+                    elif 'title' not in link or 'url' not in link:
+                        errors.append(f"application_links[{i}] missing 'title' or 'url'")
+
+        # Metadata validation
+        if self.metadata and not isinstance(self.metadata, dict):
+            errors.append("metadata must be a dictionary")
+
+        # Version validation
+        if self.version < 1:
+            errors.append(f"version must be >= 1, got {self.version}")
+
+        return errors
+
+    def is_valid(self) -> bool:
+        """Check if general content data is valid"""
+        return len(self.validate()) == 0
+
     @property
     def audience(self) -> str:
         """Get target audience"""
@@ -318,6 +432,40 @@ class CrawledPage:
             version=row.get('version', 1)
         )
 
+    def validate(self) -> List[str]:
+        """
+        Validate crawled page data for correctness.
+
+        Returns:
+            List of validation error messages (empty if valid)
+        """
+        errors = []
+
+        # Required fields
+        if not self.url or not self.url.strip():
+            errors.append("url is required and cannot be empty")
+
+        if not self.country or not self.country.strip():
+            errors.append("country is required and cannot be empty")
+
+        # URL format validation (basic)
+        if self.url and not (self.url.startswith('http://') or self.url.startswith('https://')):
+            errors.append(f"url must start with http:// or https://, got '{self.url}'")
+
+        # Metadata validation
+        if self.metadata and not isinstance(self.metadata, dict):
+            errors.append("metadata must be a dictionary")
+
+        # Version validation
+        if self.version < 1:
+            errors.append(f"version must be >= 1, got {self.version}")
+
+        return errors
+
+    def is_valid(self) -> bool:
+        """Check if crawled page data is valid"""
+        return len(self.validate()) == 0
+
     @property
     def breadcrumbs(self) -> List[str]:
         """Get page breadcrumbs"""
@@ -367,6 +515,49 @@ class UserProfile:
     def to_dict(self) -> dict:
         """Convert to dictionary"""
         return asdict(self)
+
+    def validate(self) -> List[str]:
+        """
+        Validate user profile data for correctness.
+
+        Returns:
+            List of validation error messages (empty if valid)
+        """
+        errors = []
+
+        # Age validation
+        if self.age < 0 or self.age > 150:
+            errors.append(f"age must be between 0 and 150, got {self.age}")
+
+        # Education validation
+        valid_education = ['', 'secondary', 'diploma', 'bachelors', 'masters', 'phd']
+        if self.education and self.education.lower() not in valid_education:
+            errors.append(f"education must be one of {valid_education}, got '{self.education}'")
+
+        # Experience validation
+        if self.experience_years < 0 or self.experience_years > 100:
+            errors.append(f"experience_years must be between 0 and 100, got {self.experience_years}")
+
+        # Language scores validation
+        if self.language_scores:
+            if not isinstance(self.language_scores, dict):
+                errors.append("language_scores must be a dictionary")
+            else:
+                for lang, score in self.language_scores.items():
+                    if not isinstance(score, (int, float)):
+                        errors.append(f"language_scores['{lang}'] must be a number, got {type(score).__name__}")
+                    elif score < 0 or score > 100:
+                        errors.append(f"language_scores['{lang}'] must be between 0 and 100, got {score}")
+
+        # Target countries validation
+        if self.target_countries and not isinstance(self.target_countries, list):
+            errors.append("target_countries must be a list")
+
+        return errors
+
+    def is_valid(self) -> bool:
+        """Check if user profile data is valid"""
+        return len(self.validate()) == 0
 
 
 # ============ MATCH RESULT ============

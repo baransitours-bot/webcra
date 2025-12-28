@@ -65,47 +65,29 @@ class EnhancedRetriever:
 
     def _load_or_index_content(self):
         """
-        Load embeddings from cache if exist, otherwise index content.
+        Load embeddings from database if not in memory, otherwise index content.
 
-        This is MUCH faster than always indexing:
-        - Loading from cache: <1 second
+        PERFORMANCE OPTIMIZATION:
+        - Already in memory: INSTANT (skip loading)
+        - Loading from database: <1 second
         - Indexing from scratch: 1-2 minutes
 
-        Only indexes if:
-        1. No cache files exist, OR
-        2. Cache files exist but are empty/corrupted
+        Fast path: Check if embeddings already loaded in memory first!
         """
         try:
-            # Try to load from existing caches (FAST!)
-            visa_cache_exists = self.semantic_retriever.visa_cache.exists()
-            general_cache_exists = self.semantic_retriever.general_cache.exists()
+            # PERFORMANCE: Check if embeddings are already loaded in memory
+            embeddings_loaded = (
+                len(self.semantic_retriever.visa_embeddings) > 0 and
+                len(self.semantic_retriever.general_embeddings) > 0
+            )
 
-            # Load visas from cache if possible
-            if visa_cache_exists:
-                try:
-                    import pickle
-                    with open(self.semantic_retriever.visa_cache, 'rb') as f:
-                        self.semantic_retriever.visa_embeddings = pickle.load(f)
-                    self.logger.info(f"✅ Loaded {len(self.semantic_retriever.visa_embeddings)} visa embeddings from cache")
-                except Exception as e:
-                    self.logger.warning(f"Failed to load visa cache: {e}. Will re-index.")
-                    visa_cache_exists = False
+            if embeddings_loaded:
+                self.logger.info(f"✅ Embeddings already loaded: {len(self.semantic_retriever.visa_embeddings)} visas + {len(self.semantic_retriever.general_embeddings)} general")
+                return  # FAST PATH: Already in memory!
 
-            # Load general content from cache if possible
-            if general_cache_exists:
-                try:
-                    import pickle
-                    with open(self.semantic_retriever.general_cache, 'rb') as f:
-                        self.semantic_retriever.general_embeddings = pickle.load(f)
-                    self.logger.info(f"✅ Loaded {len(self.semantic_retriever.general_embeddings)} general embeddings from cache")
-                except Exception as e:
-                    self.logger.warning(f"Failed to load general cache: {e}. Will re-index.")
-                    general_cache_exists = False
-
-            # Only index if caches don't exist or failed to load
-            if not visa_cache_exists or not general_cache_exists:
-                self.logger.info("⚠️ Embeddings not cached. Indexing content (this will take 1-2 minutes)...")
-                self._index_all_content()
+            # Not in memory yet - load from database or index
+            self.logger.info("⚠️ Embeddings not in memory. Loading from database...")
+            self._index_all_content()
 
         except Exception as e:
             self.logger.error(f"Failed to load or index content: {e}")

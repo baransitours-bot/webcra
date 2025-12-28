@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\browser_engine.py
+# hypothesis_version: 6.148.7
+
+['BrowserCrawlerEngine', 'BrowserCrawlerError', 'CrawlMetrics']

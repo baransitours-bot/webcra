@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\assistant\embeddings_repository.py
+# hypothesis_version: 6.148.7
+
+[' AND is_latest = 1', ' AND version = ?', 'all-MiniLM-L6-v2', 'content_id', 'content_type', 'count', 'created_at', 'created_by', 'data/immigration.db', 'embedding', 'embedding_dim', 'general_content', 'general_embeddings', 'id', 'is_latest', 'is_latest = 1', 'latest', 'max_version', 'model_name', 'model_version', 'total_embeddings', 'version', 'version = ?', 'visa', 'visa_embeddings']

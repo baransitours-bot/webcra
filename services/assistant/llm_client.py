@@ -118,26 +118,60 @@ class LLMClient:
             self.logger.error(f"LLM API error: {str(e)}")
             raise
 
-    def chat(self, messages: list, stream: bool = False) -> str:
+    def chat(self, messages: list, stream: bool = False):
         """
-        Chat with LLM
+        Chat with LLM with optional streaming
 
         Args:
             messages: List of message dicts [{"role": "user", "content": "..."}]
-            stream: Whether to stream response (not implemented yet)
+            stream: Whether to stream response (yields chunks if True)
 
         Returns:
-            Response text
+            If stream=False: Complete response text (str)
+            If stream=True: Generator yielding response chunks (str)
         """
         try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens
-            )
-            return response.choices[0].message.content
+            if stream:
+                # Streaming mode - yield chunks as they arrive
+                return self._chat_stream(messages)
+            else:
+                # Non-streaming mode - return complete response
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens
+                )
+                return response.choices[0].message.content
 
         except Exception as e:
             self.logger.error(f"LLM chat error: {str(e)}")
+            raise
+
+    def _chat_stream(self, messages: list):
+        """
+        Internal method for streaming chat responses
+
+        Args:
+            messages: List of message dicts
+
+        Yields:
+            String chunks of the response as they arrive
+        """
+        try:
+            stream = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                stream=True  # Enable streaming
+            )
+
+            # Yield each chunk as it arrives
+            for chunk in stream:
+                if chunk.choices[0].delta.content is not None:
+                    yield chunk.choices[0].delta.content
+
+        except Exception as e:
+            self.logger.error(f"LLM streaming error: {str(e)}")
             raise

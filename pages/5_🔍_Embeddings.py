@@ -255,8 +255,37 @@ with col3:
 
 st.markdown("---")
 
+# ============ CORRUPTED DATA CLEANUP ============
+st.markdown("## 🔧 Database Cleanup")
+
+st.info("""
+**Fix corrupted embeddings:**
+
+If you see errors like "OverflowError" or "corrupted embeddings", this means the database has invalid data.
+Click the button below to clear all embeddings and start fresh.
+""")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    if st.button("🗑️ Clear All Embeddings from Database", type="secondary"):
+        try:
+            from services.assistant.embeddings_repository import EmbeddingsRepository
+            repo = EmbeddingsRepository()
+            deleted = repo.clear_all_embeddings()
+            st.success(f"✅ Deleted {deleted} embeddings from database")
+            st.info("Now click 'Index All Content' above to re-index everything fresh.")
+            st.rerun()
+        except Exception as e:
+            st.error(f"❌ Failed: {str(e)}")
+
+with col2:
+    st.write("")  # Spacing
+
+st.markdown("---")
+
 # ============ CACHE MANAGEMENT ============
-st.markdown("## 🗑️ Cache Management")
+st.markdown("## 🗑️ Legacy Cache Management")
 
 st.warning("""
 **⚠️ Warning: Clearing cache will require re-indexing**

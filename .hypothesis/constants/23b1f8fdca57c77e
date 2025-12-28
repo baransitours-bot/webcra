@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\api.py
+# hypothesis_version: 6.148.7
+
+['/crawl', '/health', '/jobs', '/jobs/{job_id}', '/status/{job_id}', '1.0.0', 'Crawler Service API', 'Health', 'Jobs', 'cancelled', 'crawler', 'healthy', 'job_id', 'jobs_pending', 'jobs_total', 'message', 'service', 'status']

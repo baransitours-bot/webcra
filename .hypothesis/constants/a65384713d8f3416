@@ -1,0 +1,4 @@
+# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\client.py
+# hypothesis_version: 6.148.7
+
+[0.0, 1.0, 2.0, 200, 202, 404, 409, 422, '/', '/crawl', '/health', '/jobs', 'Cannot cancel job', 'DELETE', 'GET', 'JobStatus', 'POST', 'Validation error', 'cancelled', 'completed', 'completed_at', 'country', 'current_url', 'detail', 'error', 'failed', 'job_id', 'max_depth', 'max_pages', 'pages_crawled', 'pages_saved', 'pending', 'progress_percent', 'running', 'seed_urls', 'started_at', 'status', 'timeout']

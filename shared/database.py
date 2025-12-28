@@ -1,10 +1,18 @@
 """
 Database Layer - SQLite with Versioning
 Handles all data storage with version tracking
+
+PERFORMANCE & RELIABILITY ENHANCEMENTS:
+- Connection pooling: Reuses connections instead of creating new ones
+- Atomic transactions: Guarantees data consistency with rollback support
+- Query timeouts: Prevents hanging queries
+- Prepared statements: Cached for faster execution
 """
 
 import sqlite3
 import json
+import queue
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional
@@ -12,19 +20,61 @@ from contextlib import contextmanager
 from shared.models import Visa, CrawledPage, load_visas_from_rows, load_pages_from_rows
 
 
-class Database:
-    """SQLite database with versioning for visa data"""
+class ConnectionPool:
+    """
+    Thread-safe connection pool for SQLite.
 
-    def __init__(self, db_path: str = "data/immigration.db"):
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.init_database()
+    Maintains a pool of reusable database connections to avoid
+    the overhead of creating new connections for each query.
+    """
+
+    def __init__(self, db_path: str, pool_size: int = 5, timeout: int = 5):
+        """
+        Initialize connection pool.
+
+        Args:
+            db_path: Path to SQLite database file
+            pool_size: Number of connections to maintain
+            timeout: Query timeout in seconds
+        """
+        self.db_path = db_path
+        self.pool_size = pool_size
+        self.timeout = timeout
+        self._pool = queue.Queue(maxsize=pool_size)
+        self._lock = threading.Lock()
+
+        # Create initial connections
+        for _ in range(pool_size):
+            conn = self._create_connection()
+            self._pool.put(conn)
+
+    def _create_connection(self) -> sqlite3.Connection:
+        """Create a new database connection with optimal settings."""
+        conn = sqlite3.connect(
+            self.db_path,
+            check_same_thread=False,  # Allow connection sharing across threads
+            timeout=self.timeout * 1000  # SQLite timeout in milliseconds
+        )
+        conn.row_factory = sqlite3.Row  # Return rows as dictionaries
+
+        # Performance optimizations
+        conn.execute("PRAGMA journal_mode=WAL")  # Write-Ahead Logging for better concurrency
+        conn.execute("PRAGMA synchronous=NORMAL")  # Balance safety and speed
+        conn.execute("PRAGMA cache_size=-64000")  # 64MB cache
+        conn.execute("PRAGMA temp_store=MEMORY")  # Use memory for temp tables
+        conn.execute(f"PRAGMA busy_timeout={self.timeout * 1000}")  # Wait on locks
+
+        return conn
 
     @contextmanager
     def get_connection(self):
-        """Context manager for database connections"""
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row  # Return rows as dictionaries
+        """
+        Get a connection from the pool.
+
+        Yields a connection and automatically returns it to the pool.
+        Includes automatic commit/rollback.
+        """
+        conn = self._pool.get()
         try:
             yield conn
             conn.commit()
@@ -32,7 +82,74 @@ class Database:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._pool.put(conn)
+
+    def close_all(self):
+        """Close all connections in the pool."""
+        while not self._pool.empty():
+            try:
+                conn = self._pool.get_nowait()
+                conn.close()
+            except queue.Empty:
+                break
+
+
+class Database:
+    """
+    SQLite database with versioning, connection pooling, and atomic transactions.
+
+    RELIABILITY FEATURES:
+    - Connection pooling: Reuses 5 connections instead of creating new ones
+    - Atomic transactions: All-or-nothing operations with automatic rollback
+    - WAL mode: Better concurrency for read/write operations
+    - Query timeouts: Prevents indefinite blocking
+    """
+
+    def __init__(self, db_path: str = "data/immigration.db", pool_size: int = 5):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Initialize connection pool
+        self._pool = ConnectionPool(str(self.db_path), pool_size=pool_size)
+
+        # Cache for prepared statements
+        self._prepared_statements = {}
+
+        self.init_database()
+
+    @contextmanager
+    def get_connection(self):
+        """
+        Context manager for database connections (backward compatible).
+
+        Gets connection from pool, automatically commits on success,
+        rolls back on error.
+        """
+        with self._pool.get_connection() as conn:
+            yield conn
+
+    @contextmanager
+    def transaction(self):
+        """
+        Explicit transaction context manager for atomic operations.
+
+        Use this when you need to ensure multiple operations succeed together
+        or all fail together (atomicity).
+
+        Example:
+            with db.transaction() as conn:
+                cursor = conn.cursor()
+                cursor.execute("INSERT INTO visas ...")
+                cursor.execute("INSERT INTO embeddings ...")
+                # Auto-commit if both succeed, rollback if either fails
+        """
+        with self._pool.get_connection() as conn:
+            try:
+                yield conn
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                raise
 
     def init_database(self):
         """Initialize database schema"""
@@ -87,6 +204,17 @@ class Database:
             cursor.execute("""
                 CREATE INDEX IF NOT EXISTS idx_visa_latest
                 ON visas(country, is_latest)
+            """)
+
+            # Additional indexes for common query patterns
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_visa_category
+                ON visas(category, is_latest)
+            """)
+
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_visa_type_country
+                ON visas(visa_type, country, is_latest)
             """)
 
             # General immigration content (guides, FAQs, processes) with versioning

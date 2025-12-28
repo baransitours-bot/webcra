@@ -7,6 +7,13 @@ import streamlit as st
 from shared.config_manager import get_config
 from shared.database import Database
 
+import sys
+import asyncio
+
+# Fix for Python 3.13 + Playwright on Windows
+if sys.platform == 'win32' and sys.version_info >= (3, 13):
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 st.set_page_config(
     page_title="Immigration Platform",
     page_icon="🌍",

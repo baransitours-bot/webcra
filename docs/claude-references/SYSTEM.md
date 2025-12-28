@@ -36,7 +36,10 @@ Collects visa information from multiple sources → Structures it → Answers qu
 ## What's Implemented ✅
 
 ### 1. Data Collection
-- **Crawler**: `services/crawler/` - Scrapes government visa websites
+- **Crawler Service**: `services/crawler/` - Standalone FastAPI service for web scraping
+  - Runs independently of Streamlit (solves event loop conflicts)
+  - REST API for job management
+  - Background job processing with Playwright
 - **Manual Entry**: Edit `data/processed/visas.json` directly
 
 ### 2. Data Classification
@@ -63,6 +66,18 @@ Collects visa information from multiple sources → Structures it → Answers qu
 ---
 
 ## Quick Start - Validate Your System
+
+### Test 0: Start Crawler Service (Required for crawling)
+```bash
+# Windows
+start-crawler-service.bat
+
+# Linux/Mac
+./start-crawler-service.sh
+
+# Or manually
+python -m services.crawler.run_service
+```
 
 ### Test 1: Collect Data (Crawler)
 ```bash
@@ -98,10 +113,16 @@ streamlit run app.py
 webcra/
 ├── main.py                      # Main CLI entry point
 ├── app.py                       # Web UI (Streamlit)
+├── start-crawler-service.bat    # Windows: Start crawler service
+├── start-crawler-service.sh     # Linux/Mac: Start crawler service
 │
 ├── services/
-│   ├── crawler/                 # Web scraping
-│   │   ├── main.py              # Crawler logic
+│   ├── crawler/                 # Web scraping service
+│   │   ├── api.py               # REST API endpoints
+│   │   ├── run_service.py       # Service entry point
+│   │   ├── job_manager.py       # Job queue management
+│   │   ├── client.py            # Client library for Streamlit
+│   │   ├── browser_engine.py    # Playwright browser automation
 │   │   └── config.yaml          # Crawler settings
 │   │
 │   ├── classifier/              # Data extraction
@@ -124,6 +145,7 @@ webcra/
 │   └── example_output.json      # Sample data
 │
 └── docs/
+    ├── CRAWLER_SERVICE.md       # Crawler API documentation
     └── archive/                 # Old documentation (reference only)
 ```
 
@@ -135,14 +157,23 @@ webcra/
 |------|---------|
 | `main.py` | Run commands: crawl, classify, match, assist |
 | `app.py` | Web interface (browser-based) |
+| `start-crawler-service.bat` | Start crawler service (Windows) |
+| `start-crawler-service.sh` | Start crawler service (Linux/Mac) |
 | `data/processed/visas.json` | **All your visa data** |
 | `services/*/config.yaml` | Configure each service |
+| `docs/CRAWLER_SERVICE.md` | Crawler API documentation |
 
 ---
 
 ## Common Commands
 
 ```bash
+# Start crawler service (required for crawling)
+# Windows:
+start-crawler-service.bat
+# Linux/Mac:
+./start-crawler-service.sh
+
 # Crawl websites
 python main.py crawl --countries australia canada --max-pages 10
 
@@ -164,9 +195,10 @@ streamlit run app.py
 ## How to Add Data
 
 ### Method 1: Crawler (Automatic)
-1. Configure target URLs in `services/crawler/config.yaml`
-2. Run: `python main.py crawl --countries <country>`
-3. Run: `python main.py classify --all`
+1. Start the crawler service: `start-crawler-service.bat` (Windows) or `./start-crawler-service.sh` (Linux/Mac)
+2. Configure target URLs in `services/crawler/config.yaml`
+3. Run: `python main.py crawl --countries <country>`
+4. Run: `python main.py classify --all`
 
 ### Method 2: Manual Entry (Direct)
 1. Open `data/processed/visas.json`
@@ -176,6 +208,8 @@ streamlit run app.py
 ---
 
 ## System Requirements
+
+- **Playwright**: Install browsers with `playwright install chromium`
 
 - **LLM API**: OpenRouter (FREE) or OpenAI (paid)
   - Set in `services/*/config.yaml`
@@ -213,8 +247,14 @@ streamlit run app.py
 
 ## Troubleshooting
 
+**Problem**: Crawler service won't start
+**Solution**: Check if port 8001 is in use, try `--port 8002`
+
 **Problem**: Crawler not working
-**Solution**: Check `services/crawler/config.yaml` URLs are valid
+**Solution**: 
+1. Make sure crawler service is running
+2. Check `services/crawler/config.yaml` URLs are valid
+3. Ensure Playwright is installed: `playwright install chromium`
 
 **Problem**: Classifier fails
 **Solution**: Set LLM API key in environment or config
@@ -226,9 +266,10 @@ streamlit run app.py
 
 ## Getting Help
 
-1. Check old docs in `docs/archive/` (detailed reference)
-2. Check config files: `services/*/config.yaml`
-3. Check example data: `data/example_output.json`
+1. Check crawler API docs: `docs/CRAWLER_SERVICE.md`
+2. Check old docs in `docs/archive/` (detailed reference)
+3. Check config files: `services/*/config.yaml`
+4. Check example data: `data/example_output.json`
 
 ---
 

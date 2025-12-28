@@ -6,7 +6,8 @@ NOW SUPPORTS:
 - Visa embeddings (for visa programs)
 - General content embeddings (for employment, healthcare, benefits, etc.)
 - Unified search across both types
-- Separate caching for efficient updates
+- DATABASE STORAGE with versioning (no more cache files!)
+- Multiple embedding versions (compare different models/approaches)
 """
 
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import List, Dict, Tuple, Optional
 import numpy as np
 from shared.logger import setup_logger
+from services.assistant.embeddings_repository import EmbeddingsRepository
 
 class SemanticRetriever:
     """
@@ -25,20 +27,31 @@ class SemanticRetriever:
     1. Visas - Immigration programs
     2. General Content - Employment, healthcare, settlement services, etc.
 
+    Storage:
+    - Embeddings stored in DATABASE with versioning
+    - Can switch between embedding versions without re-indexing
+    - Backward compatible with old cache files (auto-migrates)
+
     100% FREE - runs locally on CPU
     """
 
-    def __init__(self):
+    def __init__(self, db_path: str = "data/immigration.db"):
         self.logger = setup_logger('semantic_retriever')
         self.model = None
 
-        # Separate embeddings for visas and general content
+        # Database repository for embeddings
+        self.repo = EmbeddingsRepository(db_path)
+
+        # In-memory embeddings for fast search (loaded from DB)
         self.visa_embeddings = {}
         self.general_embeddings = {}
 
-        # Separate cache files for efficient updates
+        # Cache files (for backward compatibility and migration)
         self.visa_cache = Path('data/.visa_embeddings.pkl')
         self.general_cache = Path('data/.general_embeddings.pkl')
+
+        # Current version being used
+        self.current_version = 'latest'
 
         # Lazy load model
         self._model_loaded = False
@@ -78,49 +91,78 @@ class SemanticRetriever:
 
         return ' '.join(str(p) for p in parts if p)
 
-    def index_visas(self, visas: List[Dict], force_reindex: bool = False):
+    def index_visas(self, visas: List[Dict], force_reindex: bool = False, version: Optional[int] = None):
         """
-        Create embeddings for all visas
+        Create embeddings for all visas and save to DATABASE
 
         Args:
             visas: List of visa dictionaries
-            force_reindex: If True, regenerate embeddings even if cached
+            force_reindex: If True, regenerate embeddings even if in database
+            version: Optional specific version number (auto-increments if None)
         """
-        # Try to load from cache
-        if not force_reindex and self.visa_cache.exists():
+        # Try to load from database if not forcing reindex
+        if not force_reindex:
             try:
-                with open(self.visa_cache, 'rb') as f:
-                    self.visa_embeddings = pickle.load(f)
-                self.logger.info(f"✅ Loaded {len(self.visa_embeddings)} visa embeddings from cache")
-                return
+                existing = self.repo.get_embeddings(content_type='visa', version=self.current_version)
+                if len(existing) >= len(visas):
+                    self.logger.info(f"✅ Loaded {len(existing)} visa embeddings from database")
+                    # Load into memory for fast search with actual visa data
+                    self.visa_embeddings = {}
+                    # Create lookup map for visas by ID
+                    visa_map = {v.get('id'): v for v in visas if v.get('id')}
+                    for emb_data in existing:
+                        content_id = emb_data['content_id']
+                        visa_data = visa_map.get(content_id)
+                        if visa_data:
+                            visa_key = f"visa_{content_id}"
+                            self.visa_embeddings[visa_key] = {
+                                'embedding': emb_data['embedding'],
+                                'content_id': content_id,
+                                'visa': visa_data  # Include actual visa data
+                            }
+                    return
+                elif len(existing) > 0 and len(existing) < len(visas):
+                    self.logger.warning(f"⚠️ Found {len(existing)} embeddings but need {len(visas)}. Re-indexing...")
             except Exception as e:
-                self.logger.warning(f"⚠️  Failed to load visa cache: {e}. Reindexing...")
+                self.logger.warning(f"⚠️ Failed to load embeddings from database: {e}. Re-indexing...")
 
         # Need to index
         self._load_model()
 
         self.logger.info(f"🔄 Indexing {len(visas)} visas (this may take 1-2 minutes)...")
 
-        self.visa_embeddings = {}
+        # Prepare bulk insert data
+        embeddings_to_save = []
 
         for visa in visas:
-            visa_id = f"{visa.get('country', 'unknown')}_{visa.get('visa_type', 'unknown')}"
+            # Get or create visa ID from database
+            visa_id = visa.get('id')  # Database ID
+            if not visa_id:
+                self.logger.warning(f"Visa missing ID, skipping: {visa.get('visa_type')}")
+                continue
+
             text = self._visa_to_text(visa)
 
             # Create embedding
             embedding = self.model.encode(text, convert_to_numpy=True)
 
-            self.visa_embeddings[visa_id] = {
-                'embedding': embedding,
-                'visa': visa
-            }
+            embeddings_to_save.append({
+                'content_type': 'visa',
+                'content_id': visa_id,
+                'embedding': embedding
+            })
 
-        # Save to cache
-        self.visa_cache.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.visa_cache, 'wb') as f:
-            pickle.dump(self.visa_embeddings, f)
+        # Save all to database in bulk
+        count = self.repo.save_embeddings_bulk(
+            embeddings_to_save,
+            model_name='all-MiniLM-L6-v2',
+            version=version
+        )
 
-        self.logger.info(f"✅ Indexed {len(self.visa_embeddings)} visas. Cache saved.")
+        self.logger.info(f"✅ Indexed {count} visas. Saved to database.")
+
+        # Load into memory for searching
+        self._load_from_database(content_type='visa', version=self.current_version)
 
     def _general_content_to_text(self, content: Dict) -> str:
         """Convert general content to searchable text"""
@@ -148,49 +190,78 @@ class SemanticRetriever:
 
         return ' '.join(str(p) for p in parts if p)
 
-    def index_general_content(self, content_list: List[Dict], force_reindex: bool = False):
+    def index_general_content(self, content_list: List[Dict], force_reindex: bool = False, version: Optional[int] = None):
         """
-        Create embeddings for all general content (employment, healthcare, etc.)
+        Create embeddings for all general content (employment, healthcare, etc.) and save to DATABASE
 
         Args:
             content_list: List of general content dictionaries
-            force_reindex: If True, regenerate embeddings even if cached
+            force_reindex: If True, regenerate embeddings even if in database
+            version: Optional specific version number (auto-increments if None)
         """
-        # Try to load from cache
-        if not force_reindex and self.general_cache.exists():
+        # Try to load from database if not forcing reindex
+        if not force_reindex:
             try:
-                with open(self.general_cache, 'rb') as f:
-                    self.general_embeddings = pickle.load(f)
-                self.logger.info(f"✅ Loaded {len(self.general_embeddings)} general content embeddings from cache")
-                return
+                existing = self.repo.get_embeddings(content_type='general_content', version=self.current_version)
+                if len(existing) >= len(content_list):
+                    self.logger.info(f"✅ Loaded {len(existing)} general content embeddings from database")
+                    # Load into memory for fast search with actual content data
+                    self.general_embeddings = {}
+                    # Create lookup map for content by ID
+                    content_map = {c.get('id'): c for c in content_list if c.get('id')}
+                    for emb_data in existing:
+                        content_id = emb_data['content_id']
+                        content_data = content_map.get(content_id)
+                        if content_data:
+                            content_key = f"general_{content_id}"
+                            self.general_embeddings[content_key] = {
+                                'embedding': emb_data['embedding'],
+                                'content_id': content_id,
+                                'content': content_data  # Include actual content data
+                            }
+                    return
+                elif len(existing) > 0 and len(existing) < len(content_list):
+                    self.logger.warning(f"⚠️ Found {len(existing)} embeddings but need {len(content_list)}. Re-indexing...")
             except Exception as e:
-                self.logger.warning(f"⚠️  Failed to load general content cache: {e}. Reindexing...")
+                self.logger.warning(f"⚠️ Failed to load embeddings from database: {e}. Re-indexing...")
 
         # Need to index
         self._load_model()
 
         self.logger.info(f"🔄 Indexing {len(content_list)} general content items...")
 
-        self.general_embeddings = {}
+        # Prepare bulk insert data
+        embeddings_to_save = []
 
         for content in content_list:
-            content_id = f"{content.get('country', 'unknown')}_{content.get('title', 'unknown')}"
+            # Get database ID
+            content_id = content.get('id')
+            if not content_id:
+                self.logger.warning(f"Content missing ID, skipping: {content.get('title')}")
+                continue
+
             text = self._general_content_to_text(content)
 
             # Create embedding
             embedding = self.model.encode(text, convert_to_numpy=True)
 
-            self.general_embeddings[content_id] = {
-                'embedding': embedding,
-                'content': content
-            }
+            embeddings_to_save.append({
+                'content_type': 'general_content',
+                'content_id': content_id,
+                'embedding': embedding
+            })
 
-        # Save to cache
-        self.general_cache.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.general_cache, 'wb') as f:
-            pickle.dump(self.general_embeddings, f)
+        # Save all to database in bulk
+        count = self.repo.save_embeddings_bulk(
+            embeddings_to_save,
+            model_name='all-MiniLM-L6-v2',
+            version=version
+        )
 
-        self.logger.info(f"✅ Indexed {len(self.general_embeddings)} general content items. Cache saved.")
+        self.logger.info(f"✅ Indexed {count} general content items. Saved to database.")
+
+        # Load into memory for searching
+        self._load_from_database(content_type='general_content', version=self.current_version)
 
     def index_all(self, visas: List[Dict], general_content: List[Dict], force_reindex: bool = False):
         """
@@ -342,35 +413,122 @@ class SemanticRetriever:
         """Calculate cosine similarity between two vectors"""
         return np.dot(vec1, vec2) / (np.linalg.norm(vec1) * np.linalg.norm(vec2))
 
+    def _load_from_database(self, content_type: Optional[str] = None, version: str = 'latest'):
+        """
+        Load embeddings from database into memory for searching.
+
+        Args:
+            content_type: 'visa', 'general_content', or None for both
+            version: 'latest' or specific version number
+        """
+        from services.assistant.repository import AssistantRepository
+
+        embeddings = self.repo.get_embeddings(content_type=content_type, version=version)
+
+        # Load actual content data from database
+        assistant_repo = AssistantRepository()
+        all_visas = {v.id: v.to_dict() for v in assistant_repo.get_visas()}
+        all_general = {g.id: g.to_dict() for g in assistant_repo.get_general_content()}
+
+        for emb_data in embeddings:
+            emb_type = emb_data['content_type']
+            content_id = emb_data['content_id']
+            embedding = emb_data['embedding']
+
+            if emb_type == 'visa':
+                # Get actual visa data
+                visa_data = all_visas.get(content_id)
+                if visa_data:
+                    key = f"visa_{content_id}"
+                    self.visa_embeddings[key] = {
+                        'embedding': embedding,
+                        'content_id': content_id,
+                        'visa': visa_data  # Add the actual visa data
+                    }
+            elif emb_type == 'general_content':
+                # Get actual content data
+                content_data = all_general.get(content_id)
+                if content_data:
+                    key = f"general_{content_id}"
+                    self.general_embeddings[key] = {
+                        'embedding': embedding,
+                        'content_id': content_id,
+                        'content': content_data  # Add the actual content data
+                    }
+
+        self.logger.debug(f"Loaded {len(embeddings)} embeddings from database (version={version})")
+
+    def set_version(self, version: str = 'latest'):
+        """
+        Switch to a specific embedding version.
+
+        Args:
+            version: 'latest' or specific version number
+        """
+        self.current_version = version
+        self.logger.info(f"Switched to embedding version: {version}")
+
+        # Reload embeddings from database with new version
+        self.visa_embeddings = {}
+        self.general_embeddings = {}
+        self._load_from_database(version=version)
+
+    def get_available_versions(self) -> List[Dict]:
+        """
+        Get list of available embedding versions.
+
+        Returns:
+            List of version info dicts
+        """
+        return self.repo.get_embedding_versions()
+
     def get_stats(self) -> Dict:
-        """Get embeddings statistics"""
+        """Get embeddings statistics from DATABASE"""
+        # Get stats from database
+        db_stats = self.repo.get_stats(version=self.current_version)
+
+        # Combine with in-memory stats
         return {
-            'visa_embeddings': len(self.visa_embeddings),
-            'general_embeddings': len(self.general_embeddings),
-            'total_embeddings': len(self.visa_embeddings) + len(self.general_embeddings),
+            'visa_embeddings': db_stats['visa_embeddings'],
+            'general_embeddings': db_stats['general_embeddings'],
+            'total_embeddings': db_stats['total_embeddings'],
+            'current_version': self.current_version,
+            'model_name': db_stats.get('model_name', 'all-MiniLM-L6-v2'),
+            'in_memory_visas': len(self.visa_embeddings),
+            'in_memory_general': len(self.general_embeddings),
+            'model_loaded': self._model_loaded,
+            # Legacy cache files (for migration info)
             'visa_cache_exists': self.visa_cache.exists(),
-            'general_cache_exists': self.general_cache.exists(),
-            'model_loaded': self._model_loaded
+            'general_cache_exists': self.general_cache.exists()
         }
 
     def clear_cache(self, cache_type: str = 'all'):
         """
-        Clear embeddings cache
+        Clear embeddings from DATABASE and legacy cache files
 
         Args:
             cache_type: 'all', 'visas', or 'general'
         """
+        # Clear database embeddings
         if cache_type in ['all', 'visas']:
+            deleted = self.repo.delete_embeddings(content_type='visa')
+            self.logger.info(f"✅ Deleted {deleted} visa embeddings from database")
+            self.visa_embeddings = {}
+
+            # Also clear legacy cache file if exists
             if self.visa_cache.exists():
                 self.visa_cache.unlink()
-                self.logger.info("✅ Visa embeddings cache cleared")
-                self.visa_embeddings = {}
+                self.logger.info("✅ Visa cache file removed")
 
         if cache_type in ['all', 'general']:
+            deleted = self.repo.delete_embeddings(content_type='general_content')
+            self.logger.info(f"✅ Deleted {deleted} general content embeddings from database")
+            self.general_embeddings = {}
+
+            # Also clear legacy cache file if exists
             if self.general_cache.exists():
                 self.general_cache.unlink()
-                self.logger.info("✅ General content embeddings cache cleared")
-                self.general_embeddings = {}
+                self.logger.info("✅ General content cache file removed")
 
         if cache_type == 'all':
-            self.logger.info("✅ All embeddings caches cleared")
+            self.logger.info("✅ All embeddings cleared from database and cache")

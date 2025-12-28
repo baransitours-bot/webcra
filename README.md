@@ -18,6 +18,15 @@ Multi-source visa data collection, classification, and query system.
 # Install
 pip install -r requirements.txt
 
+# Install Playwright browsers (for web crawling)
+playwright install chromium
+
+# Start the crawler service (required for web crawling)
+# Windows:
+start-crawler-service.bat
+# Linux/Mac:
+./start-crawler-service.sh
+
 # Collect data
 python main.py crawl --countries australia --max-pages 10
 
@@ -40,11 +49,13 @@ streamlit run app.py
 ## Documentation
 
 - **Main doc**: [SYSTEM.md](SYSTEM.md) ← Start here
+- **Crawler Service**: [docs/CRAWLER_SERVICE.md](docs/CRAWLER_SERVICE.md) - API documentation
 - **Old docs**: `docs/archive/` (detailed reference)
 
 ## Requirements
 
 - Python 3.8+
+- Playwright (for web crawling): `playwright install chromium`
 - LLM API key (OpenRouter FREE or OpenAI)
 - Set in: `services/*/config.yaml`
 
