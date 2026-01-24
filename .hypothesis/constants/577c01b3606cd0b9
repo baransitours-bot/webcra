@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\browser_engine.py
-# hypothesis_version: 6.148.7
-
-[1000, 1080, 1920, 20000, 50000, 100000, '--no-sandbox', 'Browser closed', 'Chrome/120', 'a', 'application', 'browser', 'cannot switch', 'country', 'crawling', 'domcontentloaded', 'eligibility', 'errors', 'exclude_patterns', 'footer', 'header', 'headless', 'height', 'href', 'html.parser', 'http', 'https', 'immigration', 'keywords', 'max_depth', 'method', 'nav', 'pages_crawled', 'pages_saved', 'permit', 'requirements', 'residence', 'script', 'skilled', 'student', 'style', 'success', 'thread', 'urls_queued', 'user_agent', 'visa', 'width', 'worker', '✅ Playwright started']

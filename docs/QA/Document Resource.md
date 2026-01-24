@@ -1,0 +1,3 @@
+
+- The storage set to public, this is not correct all the storage for document is private, but doing this it might afffect the client portal and multy tenent feature for b2b. This concluson comes up by my ignornce to how laravel storage private & public works. my goal is not being aple to access any data publicly and keep each client can access its own document without interfer with outhers. For multi tenent alsow acess there only documents and there clients documents.
+- There is no preview for the documents 

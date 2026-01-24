@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\browser\errors.py
-# hypothesis_version: 6.148.7
-
-['browser_launch', 'context_closed', 'context_creation', 'crawl', 'general', 'initialization', 'installation', 'navigation', 'not_initialized', 'page_creation', 'python313_compat', 'startup', 'threading', 'timeout']

@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\browser\config.py
-# hypothesis_version: 6.148.7
-
-[2.0, 100, 1000, 5000, 20000, 30000, '--disable-breakpad', '--disable-extensions', '--disable-gpu', '--disable-sync', '--disable-translate', '--no-first-run', '--no-sandbox', 'application', 'block_resources', 'block_stylesheets', 'browser', 'crawling', 'dynamic_wait_ms', 'eligibility', 'exclude_patterns', 'headless', 'immigration', 'keywords', 'max_depth', 'max_retries', 'page_timeout_ms', 'permit', 'requirements', 'residence', 'retry_base_delay_ms', 'retry_max_delay_ms', 'skilled', 'smart_wait_enabled', 'student', 'user_agent', 'visa', 'worker']

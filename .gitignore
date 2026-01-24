@@ -22,15 +22,23 @@ wheels/
 
 # Virtual Environment
 venv/
+venv_linux/
 env/
 ENV/
 
 # IDE
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
+
+# Testing
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
 
 # Logs
 logs/
@@ -41,6 +49,8 @@ data/raw/*
 data/processed/*
 data/database/*
 data/immigration.db
+data/immigration.db-shm
+data/immigration.db-wal
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/database/.gitkeep
@@ -55,4 +65,6 @@ Thumbs.db
 
 # Temporary files
 *.tmp
+*.temp
 temp/
+.cache/

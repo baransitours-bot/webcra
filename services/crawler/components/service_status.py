@@ -79,6 +79,56 @@ class ServiceStatus:
             }
     
     @staticmethod
+    def check_service_available(base_url: Optional[str] = None) -> bool:
+        """
+        Quick check if service is available (for caching).
+        
+        Args:
+            base_url: Optional base URL for the crawler service.
+        
+        Returns:
+            True if service is available, False otherwise.
+        """
+        status_info = ServiceStatus.check_service(base_url)
+        return status_info["available"]
+    
+    @staticmethod
+    def render_status_display(is_available: bool) -> None:
+        """
+        Render status display using pre-checked availability.
+        
+        Args:
+            is_available: Whether service is available (from cache).
+        """
+        if is_available:
+            st.success("✅ **Crawler Service:** Running")
+        else:
+            st.warning("⚠️ **Crawler Service:** Not Running")
+            
+            with st.expander("📋 How to start the crawler service", expanded=False):
+                st.markdown("""
+**Option 1: Using the batch file (Windows)**
+```
+start-crawler-service.bat
+```
+
+**Option 2: Using the shell script (Linux/Mac)**
+```bash
+./start-crawler-service.sh
+```
+
+**Option 3: Using Python directly**
+```bash
+python services/crawler/run_service.py
+```
+
+The service will start on `http://localhost:8001` by default.
+
+**Note:** Browser crawling requires the crawler service to be running.
+Simple HTTP crawling can work without the service.
+""")
+
+    @staticmethod
     def render(base_url: Optional[str] = None) -> bool:
         """
         Render the service status indicator in Streamlit.

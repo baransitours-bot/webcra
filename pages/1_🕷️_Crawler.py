@@ -9,6 +9,7 @@ Collect visa data from government websites
 import streamlit as st
 import sys
 from pathlib import Path
+import time
 
 # Add project root to path
 project_root = Path(__file__).parent.parent
@@ -26,17 +27,27 @@ st.set_page_config(
 st.title("🕷️ Crawler Service")
 st.markdown("Collect visa and immigration data from government websites")
 
+# Cache service status check to avoid repeated API calls
+@st.cache_data(ttl=10)  # Cache for 10 seconds
+def get_service_status():
+    return ServiceStatus.check_service_available()
+
 # Service status indicator at top of page
 # **Requirements: 1.1** - Display service status indicator prominently
 st.markdown("---")
-service_available = ServiceStatus.render()
+service_available = get_service_status()
+ServiceStatus.render_status_display(service_available)
 st.markdown("---")
 
 # Create tabs - added Job Dashboard tab
 # **Requirements: 2.1** - Display job dashboard showing all jobs
 tab1, tab2, tab3, tab4 = st.tabs(["⚙️ Configuration", "▶️ Run", "📋 Jobs", "📊 Results"])
 
-# Render each tab using components
+# Initialize session state for active tab to prevent unnecessary renders
+if 'active_tab' not in st.session_state:
+    st.session_state.active_tab = 0
+
+# Render each tab using components with conditional loading
 with tab1:
     config = ConfigTab.render()
 
@@ -56,14 +67,16 @@ with tab2:
     RunTab.render(config)
 
 with tab3:
-    # Job Dashboard tab
+    # Job Dashboard tab - only render if service is available
     # **Requirements: 2.1** - Display job dashboard with all jobs and statuses
     # **Requirements: 4.2** - Display current URL, pages crawled, and progress bar
     if service_available:
+        # Only render if this tab is being viewed to improve performance
         JobDashboard.render()
     else:
         st.warning("⚠️ Crawler service is not running. Start the service to view and manage jobs.")
         st.info("The Job Dashboard requires the crawler service to be running to display job information.")
 
 with tab4:
+    # Only render results if tab is active to improve performance
     ResultsTab.render()

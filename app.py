@@ -1,160 +1,314 @@
 """
-Immigration Platform - Home Page
-Multi-page Streamlit application
+Immigration Data Pool - Admin Dashboard
+Central control panel for data collection and API management
 """
 
 import streamlit as st
-from shared.config_manager import get_config
-from shared.database import Database
-
+import requests
 import sys
 import asyncio
+from datetime import datetime
+
+from shared.config_manager import get_config
+from shared.database import Database
+from shared.production_utils import handle_errors, check_service_health, format_number
 
 # Fix for Python 3.13 + Playwright on Windows
 if sys.platform == 'win32' and sys.version_info >= (3, 13):
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 st.set_page_config(
-    page_title="Immigration Platform",
-    page_icon="🌍",
+    page_title="Immigration Data Pool",
+    page_icon="🗄️",
     layout="wide"
 )
 
 # ============ APP INITIALIZATION ============
-# Load configuration and initialize database at startup
 @st.cache_resource
 def init_app():
     """Initialize app - runs once at startup"""
-    # Initialize database (creates tables including settings)
-    db = Database()
+    try:
+        db = Database()
+        config = get_config()
+        return {"db": db, "config": config, "error": None}
+    except Exception as e:
+        return {"db": None, "config": None, "error": str(e)}
 
-    # Load configuration from .env > Database > YAML
-    config = get_config()
-
-    return {"db": db, "config": config}
-
-# Initialize
 app_state = init_app()
-config = app_state["config"]
 
-# Check if API key is configured
-api_key_configured = config.get_api_key() is not None
+# Check for initialization errors
+if app_state["error"]:
+    st.error(f"⚠️ **Application Initialization Failed**")
+    st.error(f"Error: {app_state['error']}")
+    st.info("""
+    **Common Issues:**
+    1. MySQL not running
+    2. Invalid database credentials in .env
+    3. Database does not exist
 
-# Home page
-st.title("🌍 Immigration Platform")
-st.markdown("### Multi-source visa data collection and analysis system")
-
-# Configuration status banner
-if not api_key_configured:
-    st.warning("""
-    ⚠️ **API Key Not Configured** - LLM features are disabled
-
-    **To enable AI-powered features:**
-    1. Go to ⚙️ Settings page (in sidebar)
-    2. Tab 3 → API Key Quick Setup
-    3. Paste your API key and save
-
-    **Get FREE OpenRouter key:** https://openrouter.ai/keys
+    **Check .env file:**
+    ```
+    DB_HOST=localhost
+    DB_PORT=3306
+    DB_NAME=immigration_data_pool
+    DB_USER=root
+    DB_PASSWORD=your_password
+    ```
     """)
-else:
-    provider = config.get('llm.provider', 'openrouter')
-    model = config.get('llm.model', 'unknown')
-    st.success(f"✅ **System Ready** - Using {provider.title()} ({model})")
+    st.stop()
+
+config = app_state["config"]
+db = app_state["db"]
+
+
+# ============ HELPER FUNCTIONS ============
+def check_data_api_service():
+    """Check if data API service is running and return its status"""
+    try:
+        resp = requests.get("http://localhost:8001/health", timeout=2)
+        if resp.status_code == 200:
+            return resp.json()
+        return None
+    except:
+        return None
+
+
+# ============ HEADER ============
+st.title("🗄️ Immigration Data Pool")
+st.markdown("**Data Collection & API Management System**")
+
+# ============ SERVICE STATUS BAR ============
+st.markdown("---")
+
+col1, col2, col3, col4 = st.columns(4)
+
+# Crawler Service Status
+crawler_running = check_service_health("http://localhost:8001", "Crawler Service")
+with col1:
+    if crawler_running:
+        st.success("🕷️ **Crawler Service**\n\n✅ Running on :8001")
+    else:
+        st.error("🕷️ **Crawler Service**\n\n❌ Not Running")
+
+# Data API Status
+api_status = check_data_api_service()
+with col2:
+    if api_status:
+        st.success("🔌 **Data API**\n\n✅ Running on :8001")
+    else:
+        st.error("🔌 **Data API**\n\n❌ Not Running")
+
+# LLM Status
+api_key_configured = config.get_api_key() is not None
+with col3:
+    if api_key_configured:
+        provider = config.get('llm.provider', 'openrouter')
+        st.success(f"🤖 **LLM**\n\n✅ {provider.title()}")
+    else:
+        st.warning("🤖 **LLM**\n\n⚠️ No API Key")
+
+# Database Status
+try:
+    stats = db.get_stats()
+    with col4:
+        total_records = stats['visas_total'] + stats.get('general_content', 0)
+        st.info(f"💾 **Database**\n\n{format_number(total_records)} records")
+except Exception as e:
+    with col4:
+        st.error(f"💾 **Database**\n\n❌ Error: {str(e)}")
 
 st.markdown("---")
 
-# Services overview
-st.subheader("📋 Available Services")
+# ============ QUICK ACTIONS ============
+st.subheader("⚡ Quick Actions")
+
+col1, col2, col3, col4, col5 = st.columns(5)
+
+with col1:
+    if st.button("🕷️ Crawl Web", use_container_width=True, disabled=not crawler_running):
+        st.switch_page("pages/1_🕷️_Crawler.py")
+
+with col2:
+    if st.button("📄 Upload Files", use_container_width=True):
+        st.switch_page("pages/8_📄_Manual_Upload.py")
+
+with col3:
+    if st.button("📊 Classify Data", use_container_width=True, disabled=not api_key_configured):
+        st.switch_page("pages/2_📊_Classifier.py")
+
+with col4:
+    if st.button("🔑 API Keys", use_container_width=True):
+        st.switch_page("pages/4_🔑_API_Keys.py")
+
+with col5:
+    if st.button("📖 API Docs", use_container_width=True, disabled=not api_status):
+        st.markdown("[Open Docs](http://localhost:8001/docs)")
+
+# ============ DATA OVERVIEW ============
+st.markdown("---")
+st.subheader("📊 Data Overview")
+
+try:
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
+
+    with col1:
+        # Manual uploads count
+        manual_uploads = 0
+        try:
+            with db.get_connection() as conn:
+                from sqlalchemy import text
+                result = conn.execute(text("""
+                    SELECT COUNT(*) FROM crawled_pages
+                    WHERE url LIKE 'manual_upload://%' AND is_latest = TRUE
+                """))
+                manual_uploads = result.scalar() or 0
+        except:
+            pass
+        st.metric("Uploaded Docs", format_number(manual_uploads))
+
+    with col2:
+        web_crawled = stats['pages_crawled'] - manual_uploads
+        st.metric("Web Crawled", format_number(web_crawled))
+
+    with col3:
+        st.metric("Visa Programs", format_number(stats['visas_total']))
+
+    with col4:
+        st.metric("General Content", format_number(stats.get('general_content', 0)))
+
+    with col5:
+        st.metric("Countries", format_number(stats['countries']))
+
+    with col6:
+        # Get API key count
+        try:
+            api_key_count = stats.get('api_keys', 0)
+        except:
+            api_key_count = 0
+        st.metric("API Keys", format_number(api_key_count))
+except Exception as e:
+    st.error(f"Error loading statistics: {str(e)}")
+
+# ============ SYSTEM ARCHITECTURE ============
+st.markdown("---")
+st.subheader("🏗️ System Architecture")
+
+st.markdown("""
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                        IMMIGRATION DATA POOL                            │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                         │
+│   ┌─────────────┐     ┌─────────────┐     ┌─────────────────────────┐  │
+│   │   Crawler   │────▶│             │     │     MySQL Database      │  │
+│   │  (Websites) │     │             │     │  (Structured Data)      │  │
+│   └─────────────┘     │             │     └───────────┬─────────────┘  │
+│                       │ Classifier  │────▶            │                 │
+│   ┌─────────────┐     │   Service   │                 │                 │
+│   │   Manual    │────▶│             │                 │                 │
+│   │ Upload+OCR  │     │             │                 │                 │
+│   └─────────────┘     └─────────────┘                 ▼                 │
+│                                           ┌─────────────────────────┐  │
+│                                           │      Data API           │  │
+│                                           │   (REST + Auth)         │  │
+│                                           └───────────┬─────────────┘  │
+│                                                       │                 │
+└───────────────────────────────────────────────────────┼─────────────────┘
+                                                        │
+                                                        ▼
+                                           ┌─────────────────────────┐
+                                           │    External Systems     │
+                                           │  (Client Apps, etc.)    │
+                                           └─────────────────────────┘
+```
+""")
 
 col1, col2 = st.columns(2)
 
 with col1:
     st.markdown("""
-    #### 🕷️ Crawler Service
-    Collect visa data from government websites
-    - Web scraping
-    - Progress tracking
-    - Configurable sources
-
-    **Status:** ✅ Ready
-    """)
-
-    st.markdown("""
-    #### 📊 Classifier Service
-    Extract structured data from raw content
-    - LLM-powered extraction
-    - Visa requirements
-    - Fee information
-
-    **Status:** ✅ Ready
+    #### 🔄 Data Flow
+    1. **Collect**: Web crawler OR manual document upload (PDF, Word, etc.)
+    2. **Extract**: OCR for scanned docs, text from native files
+    3. **Classify**: AI extracts structured visa data
+    4. **Store**: MySQL database with version control
+    5. **Expose**: REST API for external systems
     """)
 
 with col2:
     st.markdown("""
-    #### 🔍 Matcher Service
-    Match visas to user profiles
-    - Eligibility scoring
-    - Gap analysis
-    - Recommendations
-
-    **Status:** ✅ Ready
+    #### 🔒 Security
+    - API Key authentication required
+    - Rate limiting per key
+    - Permission-based access control
+    - Audit logging for all requests
     """)
+
+# ============ SERVICE COMMANDS ============
+st.markdown("---")
+st.subheader("🚀 Service Commands")
+
+with st.expander("How to Start Services", expanded=False):
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("""
+        **Crawler Service (Port 8002)**
+        ```bash
+        # Windows
+        start-crawler-service.bat
+
+        # Linux/Mac
+        ./start-crawler-service.sh
+        ```
+        """)
+
+    with col2:
+        st.markdown("""
+        **Data API (Port 8001)**
+        ```bash
+        # Windows
+        start-data-api.bat
+
+        # Linux/Mac
+        ./start-data-api.sh
+        ```
+        """)
 
     st.markdown("""
-    #### 💬 Assistant Service
-    Q&A about visa requirements
-    - Chat interface
-    - Context-aware answers
-    - Profile-based queries
-
-    **Status:** ✅ Ready
+    **Admin UI (This Interface)**
+    ```bash
+    streamlit run app.py
+    ```
     """)
 
+# ============ API ENDPOINTS REFERENCE ============
 st.markdown("---")
+st.subheader("📡 API Endpoints")
 
-# Quick start
-st.subheader("🚀 Quick Start")
+with st.expander("Data API Reference", expanded=False):
+    st.markdown("""
+    | Endpoint | Method | Description |
+    |----------|--------|-------------|
+    | `/health` | GET | Health check (no auth) |
+    | `/data/visas` | GET | List visa programs |
+    | `/data/visas/{id}` | GET | Get visa details |
+    | `/data/visas/search` | POST | Search visas |
+    | `/data/countries` | GET | List countries |
+    | `/data/categories` | GET | List categories |
+    | `/data/general-content` | GET | List general content |
+    | `/data/changes` | GET | Delta sync (since timestamp) |
+    | `/data/export` | GET | Full data export |
+    | `/data/stats` | GET | Database statistics |
 
-st.markdown("""
-1. **Use the sidebar** to navigate to a service
-2. **Configure** the service parameters
-3. **Run** and monitor progress
-4. **View** results and outputs
+    **Authentication:** Include `X-API-Key` header with all requests (except `/health`).
 
-**Start with:** 🕷️ Crawler Service to collect data
-""")
+    **Example:**
+    ```bash
+    curl -H "X-API-Key: dp_your_key_here" http://localhost:8001/data/visas
+    ```
+    """)
 
+# ============ FOOTER ============
 st.markdown("---")
-
-# Database statistics
-st.subheader("📊 Database Status")
-
-db = Database()
-stats = db.get_stats()
-
-col1, col2, col3, col4, col5 = st.columns(5)
-with col1:
-    st.metric("Pages Crawled", stats['pages_crawled'])
-with col2:
-    st.metric("Visas", stats['visas_total'])
-with col3:
-    st.metric("General Content", stats.get('general_content', 0))
-with col4:
-    st.metric("Countries", stats['countries'])
-with col5:
-    st.metric("Clients", stats['clients'])
-
-total_content = stats['visas_total'] + stats.get('general_content', 0)
-if total_content > 0:
-    st.success(f"✅ Database has {stats['visas_total']} visas + {stats.get('general_content', 0)} general content from {stats['countries']} countries - ready to use!")
-else:
-    st.warning("⚠️ Database is empty. Use 🕷️ Crawler Service to collect data, then Classifier to structure it.")
-
-st.markdown("---")
-
-# System info
-st.info("""
-**📖 Documentation:** See `SYSTEM.md` for complete system overview
-
-**💾 Data Storage:** SQLite database at `data/immigration.db`
-""")
+st.caption(f"Immigration Data Pool v1.0 | Last updated: {datetime.now().strftime('%Y-%m-%d %H:%M')}")

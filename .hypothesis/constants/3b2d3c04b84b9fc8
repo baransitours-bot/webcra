@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\components\run_tab.py
-# hypothesis_version: 6.148.7
-
-[2.0, ', ', '---', 'Countries', 'Delay', 'Max Depth', 'Max Pages', 'Unknown error', 'Use Crawler Service', 'browser', 'browser_launch', 'cannot switch', 'code', 'countries', 'crawl', 'crawler_mode', 'crawler_ui', 'crawling', 'direct', 'disabled', 'error_type', 'errors', 'general', 'initialization', 'installation', 'max_depth', 'max_pages', 'name', 'not initialized', 'not_initialized', 'pages_saved', 'playwright', 'primary', 'request_delay', 'seed_urls', 'service', 'simple', 'startup', 'text', 'thread', 'threading', 'unexpected', '▶️ Run Crawler', '▶️ Start Crawling', '🔍 Error Summary', '🔴 Browser Not Ready', '🔴 Crawling Error', '🔴 Threading Error', '🔴 Unexpected Error']

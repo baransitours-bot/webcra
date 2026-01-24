@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\browser\metrics.py
-# hypothesis_version: 6.148.7
-
-[0.0, 100, 1024, 'avg_page_load_sec', 'browser_init_sec', 'context_creation_sec', 'contexts_created', 'final_mb', 'increase_mb', 'initial_mb', 'memory', 'operations', 'pages_attempted', 'pages_failed', 'pages_per_minute', 'pages_skipped', 'pages_successful', 'peak_mb', 'performance', 'success_rate_percent', 'timing', 'total_duration_sec', 'total_page_load_sec']

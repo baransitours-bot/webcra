@@ -19,7 +19,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from shared.models import CrawledPage, Visa, GeneralContent
 from shared.logger import setup_logger
 from services.classifier.repository import ClassifierRepository
-from services.assistant.llm_client import LLMClient
 
 
 class ClassifierEngine:
@@ -67,14 +66,23 @@ class ClassifierEngine:
         # Get max workers from config or use default
         self.max_workers = self.config.get('max_workers', self.MAX_WORKERS)
 
-    def _init_llm(self) -> Optional[LLMClient]:
-        """Initialize LLM client"""
+    def _init_llm(self) -> Optional['LLMClient']:
+        """Initialize LLM client with graceful fallback"""
         try:
+            from shared.llm_client import LLMClient
             client = LLMClient()
-            self.logger.info("✅ LLM-based extraction enabled")
-            return client
+            if client.client is not None:  # Check if initialization succeeded
+                self.logger.info("✅ LLM-based extraction enabled")
+                return client
+            else:
+                self.logger.info("💡 Will use pattern-based extraction")
+                return None
+        except ImportError as e:
+            self.logger.warning(f"⚠️ LLM client not available: {e}")
+            self.logger.info("💡 Will use pattern-based extraction")
+            return None
         except Exception as e:
-            self.logger.warning(f"⚠️ LLM not available: {str(e)[:100]}")
+            self.logger.warning(f"⚠️ LLM initialization failed: {str(e)[:100]}")
             self.logger.info("💡 Will use pattern-based extraction")
             return None
 
@@ -217,7 +225,22 @@ class ClassifierEngine:
                         general_batch = []
 
                 except Exception as e:
-                    self.logger.error(f"[{completed}/{len(pages)}] Error processing {page.url[:50]}: {e}")
+                    # Handle both CrawledPage objects and dictionary cases for robust error logging
+                    try:
+                        if hasattr(page, 'url'):
+                            page_id = page.url[:50]
+                        elif isinstance(page, dict) and 'url' in page:
+                            page_id = page['url'][:50]
+                        elif hasattr(page, 'title'):
+                            page_id = f"(title: {page.title[:50]})"
+                        elif isinstance(page, dict) and 'title' in page:
+                            page_id = f"(title: {page['title'][:50]})"
+                        else:
+                            page_id = f"(type: {type(page).__name__})"
+                    except:
+                        page_id = "unknown"
+                    
+                    self.logger.error(f"[{completed}/{len(pages)}] Error processing {page_id}: {e}")
                     errors += 1
 
         # Save remaining items in batches
@@ -248,7 +271,22 @@ class ClassifierEngine:
         try:
             return self.extract_from_page(page)
         except Exception as e:
-            self.logger.error(f"Error extracting from {page.url[:50]}: {e}")
+            # Handle both CrawledPage objects and dictionary cases for robust error logging
+            try:
+                if hasattr(page, 'url'):
+                    page_id = page.url[:50]
+                elif isinstance(page, dict) and 'url' in page:
+                    page_id = page['url'][:50]
+                elif hasattr(page, 'title'):
+                    page_id = f"(title: {page.title[:50]})"
+                elif isinstance(page, dict) and 'title' in page:
+                    page_id = f"(title: {page['title'][:50]})"
+                else:
+                    page_id = f"(type: {type(page).__name__})"
+            except:
+                page_id = "unknown"
+            
+            self.logger.error(f"Error extracting from {page_id}: {e}")
             return None, None
 
     def _save_visa_batch(self, visas: List[Visa]):
@@ -287,17 +325,36 @@ class ClassifierEngine:
         Returns:
             Tuple of (Visa object or None, GeneralContent object or None)
         """
-        if not page.content or len(page.content.strip()) < 100:
-            return None, None
+        try:
+            # Handle both CrawledPage objects and dictionaries (for robust data access)
+            if isinstance(page, dict):
+                # Convert dictionary to CrawledPage object if needed
+                self.logger.warning("Received dictionary instead of CrawledPage object, converting...")
+                from shared.models import CrawledPage
+                page = CrawledPage.from_db_row(page)
+            
+            # Validate page has required content
+            if not page.content or len(page.content.strip()) < 100:
+                return None, None
 
-        # Use LLM if available, otherwise patterns (legacy)
-        if self.llm_client:
-            return self._extract_with_llm_dual(page.content, page.country, page)
-        else:
-            # Fallback to visa-only extraction for pattern-based
-            visa_data = self._extract_with_patterns(page.content, page.country)
-            visa = self._create_visa_model(visa_data, page) if visa_data else None
-            return visa, None
+            # Use LLM if available, otherwise patterns (legacy)
+            if self.llm_client:
+                return self._extract_with_llm_dual(page.content, page.country, page)
+            else:
+                # Fallback to visa-only extraction for pattern-based
+                visa_data = self._extract_with_patterns(page.content, page.country, page)
+                visa = self._create_visa_model(visa_data, page) if visa_data else None
+                return visa, None
+
+        except Exception as e:
+            # Debug: Print the exact error and page details
+            self.logger.error(f"Exception in extract_from_page: {e}")
+            self.logger.error(f"Page type: {type(page)}")
+            if isinstance(page, dict):
+                self.logger.error(f"Page keys: {list(page.keys())}")
+            else:
+                self.logger.error(f"Page attributes: {dir(page)}")
+            raise  # Re-raise to see full traceback
 
     def extract_visa_from_page(self, page: CrawledPage) -> Optional[Visa]:
         """
@@ -454,17 +511,25 @@ Return ONLY valid JSON, no other text."""
             self.logger.error(f"LLM extraction failed: {e}")
             return None
 
-    def _extract_with_patterns(self, text: str, country: str) -> Optional[Dict]:
+    def _extract_with_patterns(self, text: str, country: str, page=None) -> Optional[Dict]:
         """Fallback: Pattern-based extraction"""
         from services.classifier.extractor import RequirementExtractor
 
         extractor = RequirementExtractor(self.config)
 
-        # Create fake page_data for old API
+        # Create fake page_data for old API with URL from page object
+        page_url = "unknown://pattern_extraction"
+        if page:
+            if hasattr(page, 'url'):
+                page_url = page.url
+            elif isinstance(page, dict):
+                page_url = page.get('url', "unknown://pattern_extraction")
+        
         page_data = {
             'content_text': text,
             'country': country,
-            'title': text[:100]
+            'title': text[:100],
+            'url': page_url
         }
 
         extracted = extractor.extract_all_requirements(page_data)
@@ -507,32 +572,49 @@ Return ONLY valid JSON, no other text."""
             source_urls=[page.url]
         )
 
-    def _create_general_content_model(self, data: Dict, page: CrawledPage) -> GeneralContent:
-        """Convert extracted data to GeneralContent model"""
+    def _create_general_content_model(self, data: Dict, page) -> GeneralContent:
+        """Convert extracted data to GeneralContent model with robust page handling"""
+        # Handle both CrawledPage objects and dictionaries
+        if hasattr(page, 'url'):
+            source_url = page.url
+            page_title = page.title
+            page_country = page.country
+            page_links = getattr(page, 'links', [])
+        elif isinstance(page, dict):
+            source_url = page.get('url', f"unknown://page_{page.get('id', 'unknown')}")
+            page_title = page.get('title', '')
+            page_country = page.get('country', '')
+            page_links = page.get('links', [])
+        else:
+            source_url = "unknown://page_unknown"
+            page_title = ""
+            page_country = ""
+            page_links = []
+        
         # Get application links from LLM extraction
         app_links = data.get('application_links', [])
 
         # If LLM didn't provide URLs, try to match with page metadata links
-        if app_links and page.links:
+        if app_links and page_links:
             # Try to match labels with actual URLs from crawled links
-            page_links = page.links if isinstance(page.links, list) else []
+            page_links_list = page_links if isinstance(page_links, list) else []
             for link_obj in app_links:
                 if not link_obj.get('url') and link_obj.get('label'):
                     # Try to find matching link in page metadata
                     label_lower = link_obj['label'].lower()
-                    for url in page_links:
+                    for url in page_links_list:
                         if any(keyword in url.lower() for keyword in label_lower.split()[:3]):
                             link_obj['url'] = url
                             break
 
         return GeneralContent(
-            country=page.country,
-            title=data.get('title', page.title or 'Immigration Information'),
+            country=page_country,
+            title=data.get('title', page_title or 'Immigration Information'),
             content_type=data.get('content_type', 'overview'),
             summary=data.get('summary', ''),
             key_points=data.get('key_points', []),
             content=data.get('content', ''),
             application_links=app_links,
-            source_url=page.url,
+            source_url=source_url,
             metadata=data.get('metadata', {})
         )

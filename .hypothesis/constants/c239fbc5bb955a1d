@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\components\job_dashboard.py
-# hypothesis_version: 6.148.7
-
-[1.0, 100.0, '...', 'Filter by status', 'Pages Crawled', 'Pages Saved', 'Total Jobs', 'blue', 'cancelled', 'completed', 'failed', 'gray', 'green', 'job_status_filter', 'message', 'orange', 'pending', 'red', 'refresh_jobs', 'running', 'secondary', 'success', '⏳', '⏳ Pending', '✅', '✅ Completed', '❌', '❌ Failed', '❓', '📊 Job Dashboard', '🔄', '🔄 Refresh', '🔄 Running', '🚫', '🚫 Cancel']

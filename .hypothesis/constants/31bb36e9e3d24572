@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\__init__.py
-# hypothesis_version: 6.148.7
-
-['CrawlerClient', 'CrawlerClientError', 'JobCancellationError', 'JobNotFoundError', 'JobStatus']

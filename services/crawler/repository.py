@@ -20,14 +20,13 @@ class CrawlerRepository:
     - Check if URL already crawled
     """
 
-    def __init__(self, db_path: str = "data/immigration.db"):
+    def __init__(self):
         """
-        Initialize repository.
-
-        Args:
-            db_path: Path to database file
+        Initialize repository with MySQL database connection.
+        
+        Uses MySQL database from environment variables or defaults.
         """
-        self.db = Database(db_path=db_path)
+        self.db = Database()
 
     def save_page(self, page: CrawledPage) -> int:
         """

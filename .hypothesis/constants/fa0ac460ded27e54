@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\shared\database.py
-# hypothesis_version: 6.148.7
-
-[1000, ' AND country = ?', '0.3', '2.0', '2000', '3', '50', 'DELETE FROM clients', 'DELETE FROM visas', 'Embedding model name', 'GeneralContent', 'INFO', 'Log level', 'Maximum crawl depth', 'Model to use', 'all-MiniLM-L6-v2', 'app', 'app.default_country', 'app.log_level', 'australia', 'checks', 'checks_performed', 'clients', 'cost_breakdown', 'count', 'countries', 'country', 'crawler', 'crawler.delay', 'crawler.max_depth', 'crawler.max_pages', 'data/immigration.db', 'documents_required', 'embedding', 'embeddings', 'embeddings.model', 'fees', 'float', 'general_content', 'indexed_at', 'integer', 'llm', 'llm.max_tokens', 'llm.model', 'llm.provider', 'llm.temperature', 'max_version', 'openrouter', 'pages', 'pages_crawled', 'profile', 'requirements', 'source_urls', 'string', 'timeline_stages', 'visa_id', 'visa_type', 'visas', 'visas_total']

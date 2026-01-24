@@ -413,19 +413,36 @@ class CrawledPage:
 
     @classmethod
     def from_db_row(cls, row: dict) -> 'CrawledPage':
-        """Create from database row"""
+        """Create from database row with robust field handling"""
+        # Handle metadata parsing
         metadata = row.get('metadata', {})
         if isinstance(metadata, str):
             try:
                 metadata = json.loads(metadata) if metadata else {}
             except json.JSONDecodeError:
                 metadata = {}
+        
+        # Handle missing or NULL url field
+        url = row.get('url')
+        if not url:
+            # Generate a placeholder URL if missing
+            page_id = row.get('id', 'unknown')
+            url = f"unknown://page_{page_id}"
+        
+        # Handle missing or NULL title
+        title = row.get('title', '')
+        if not title:
+            # Use filename from url if available
+            if 'manual_upload://' in url:
+                title = url.replace('manual_upload://', '')
+            else:
+                title = f"Page {row.get('id', 'unknown')}"
 
         return cls(
             id=row.get('id'),
-            url=row.get('url', ''),
+            url=url,
             country=row.get('country', ''),
-            title=row.get('title', ''),
+            title=title,
             content=row.get('content', ''),
             metadata=metadata,
             crawled_at=row.get('crawled_at'),
@@ -613,7 +630,7 @@ def load_visas_from_rows(rows: List[dict]) -> List[Visa]:
 
 def load_pages_from_rows(rows: List[dict]) -> List[CrawledPage]:
     """
-    Convert database rows to CrawledPage objects.
+    Convert database rows to CrawledPage objects with error handling.
 
     Args:
         rows: List of dictionaries from database
@@ -621,4 +638,19 @@ def load_pages_from_rows(rows: List[dict]) -> List[CrawledPage]:
     Returns:
         List of CrawledPage objects
     """
-    return [CrawledPage.from_db_row(row) for row in rows]
+    pages = []
+    for i, row in enumerate(rows):
+        try:
+            # Debug: Check for missing critical fields
+            if 'url' not in row:
+                print(f"Warning: Row {i} missing 'url' field. Available keys: {list(row.keys())}")
+            
+            page = CrawledPage.from_db_row(row)
+            pages.append(page)
+        except Exception as e:
+            print(f"Error creating CrawledPage from row {i}: {e}")
+            print(f"Row keys: {list(row.keys()) if isinstance(row, dict) else 'Not a dict'}")
+            # Skip this row and continue
+            continue
+    
+    return pages

@@ -97,12 +97,23 @@ class ResultsTab:
                     # Create DataFrame for table view
                     table_data = []
                     for page in filtered_pages:
+                        # Handle crawled_at - could be datetime object or string
+                        crawled_at = page.get('crawled_at', 'N/A')
+                        if hasattr(crawled_at, 'strftime'):
+                            # It's a datetime object
+                            crawled_str = crawled_at.strftime('%Y-%m-%d')
+                        elif isinstance(crawled_at, str):
+                            # It's a string, just take first 10 chars
+                            crawled_str = crawled_at[:10]
+                        else:
+                            crawled_str = 'N/A'
+                        
                         table_data.append({
                             'Country': page['country'].title(),
                             'Title': page['title'][:60] + '...' if len(page['title']) > 60 else page['title'],
                             'URL': page['url'][:50] + '...' if len(page['url']) > 50 else page['url'],
                             'Content Size': f"{len(page.get('content', ''))} chars",
-                            'Crawled': page.get('crawled_at', 'N/A')[:10],
+                            'Crawled': crawled_str,
                             'Version': page.get('version', 1)
                         })
 

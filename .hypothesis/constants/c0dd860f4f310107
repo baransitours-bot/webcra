@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\services\crawler\api.py
-# hypothesis_version: 6.148.7
-
-[1.0, 30.0, 2000, 30000, 60000, '/crawl', '/health', '/jobs', '/jobs/{job_id}', '/status/{job_id}', '1.0.0', 'Crawler Service API', 'CrawlerJobProcessor', 'Health', 'Jobs', 'block_resources', 'block_stylesheets', 'browser', 'cancelled', 'crawler', 'crawler_api', 'crawling', 'dynamic_wait_ms', 'headless', 'healthy', 'job_id', 'jobs_pending', 'jobs_total', 'max_depth', 'max_retries', 'message', 'page_timeout_ms', 'service', 'status']

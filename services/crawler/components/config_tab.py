@@ -17,16 +17,20 @@ class ConfigTab:
     """Handles crawler configuration UI"""
 
     @staticmethod
+    @st.cache_data(ttl=30)  # Cache countries data for 30 seconds
+    def _get_available_countries():
+        """Get available countries from config (cached)"""
+        config_mgr = get_config()
+        countries_data = config_mgr.get_countries()
+        return list(countries_data.keys())
+
+    @staticmethod
     def render():
         """Render configuration tab and return config dict"""
         st.subheader("⚙️ Crawler Configuration")
 
-        # Get config manager
-        config_mgr = get_config()
-
-        # Load countries from config manager (DB > YAML)
-        countries_data = config_mgr.get_countries()
-        available_countries = list(countries_data.keys())
+        # Load countries from config manager (cached)
+        available_countries = ConfigTab._get_available_countries()
 
         # Config mode selection
         config_mode = st.radio(
@@ -126,7 +130,18 @@ class ConfigTab:
 
     @staticmethod
     def _render_custom_config(available_countries):
-        """Render custom configuration"""
+        """Render custom configuration with session state for defaults"""
+
+        # Initialize session state defaults if not present
+        if 'custom_config_defaults' not in st.session_state:
+            st.session_state.custom_config_defaults = {
+                'countries': ['canada'],
+                'max_pages': 50,
+                'max_depth': 3,
+                'request_delay': 2.0
+            }
+
+        defaults = st.session_state.custom_config_defaults
 
         # Crawler engine mode selector (no parallel options for browser mode)
         crawler_mode_value = ConfigTab._render_crawler_mode_selector()
@@ -140,17 +155,19 @@ class ConfigTab:
             countries = st.multiselect(
                 "Select Countries",
                 available_countries,
-                default=['canada'],
-                help="Countries to crawl"
+                default=defaults['countries'],
+                help="Countries to crawl",
+                key="custom_countries"
             )
 
             max_pages = st.number_input(
                 "Max Pages per Country",
                 min_value=10,
                 max_value=500,
-                value=50,
+                value=defaults['max_pages'],
                 step=10,
-                help="Maximum number of pages to crawl per country"
+                help="Maximum number of pages to crawl per country",
+                key="custom_max_pages"
             )
 
         with col2:
@@ -158,18 +175,28 @@ class ConfigTab:
                 "Max Crawl Depth",
                 min_value=1,
                 max_value=5,
-                value=3,
-                help="How deep to follow links (1 = seed URLs only)"
+                value=defaults['max_depth'],
+                help="How deep to follow links (1 = seed URLs only)",
+                key="custom_max_depth"
             )
 
             request_delay = st.number_input(
                 "Request Delay (seconds)",
                 min_value=0.5,
                 max_value=10.0,
-                value=2.0,
+                value=defaults['request_delay'],
                 step=0.5,
-                help="Delay between requests to avoid rate limiting"
+                help="Delay between requests to avoid rate limiting",
+                key="custom_request_delay"
             )
+
+        # Update defaults in session state
+        st.session_state.custom_config_defaults.update({
+            'countries': countries,
+            'max_pages': max_pages,
+            'max_depth': max_depth,
+            'request_delay': request_delay
+        })
 
         return {
             'countries': countries,

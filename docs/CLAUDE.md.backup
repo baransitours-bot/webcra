@@ -1,0 +1,357 @@
+# CLAUDE.md
+
+Instructions for Claude Code when working on this codebase.
+
+## What This Project Is
+
+**AI-Powered Immigration Consultant Assistant** for tourism offices and immigration consultancies.
+
+**Problem:** Staff spend 30-60 minutes researching visa options per client.
+**Solution:** AI provides accurate answers in under 5 minutes using structured government data.
+
+### Core Workflow
+```
+1. CRAWL → Collect data from government immigration websites
+2. CLASSIFY → AI extracts structured visa requirements
+3. ANSWER → AI assistant answers questions using the data (THE MAIN PRODUCT)
+```
+
+This is a **RAG (Retrieval-Augmented Generation)** system. Everything exists to feed context to the LLM.
+
+---
+
+## Project Structure
+
+```
+immigration-crawler-demo/
+├── app.py                    # Main Streamlit entry point
+├── main.py                   # CLI interface (legacy)
+├── requirements.txt          # Python dependencies
+├── .env                      # API keys (create from .env.example)
+│
+├── services/                 # Backend services (Engine/Fuel pattern)
+│   ├── crawler/             # Web scraping service
+│   │   ├── repository.py    # Database access
+│   │   ├── engine.py        # Simple HTTP crawler
+│   │   ├── browser/         # Browser automation (Playwright)
+│   │   ├── interface.py     # Service + Controller APIs
+│   │   ├── api.py           # FastAPI REST endpoints
+│   │   ├── client.py        # Python client library
+│   │   ├── job_manager.py   # Background job processing
+│   │   └── run_service.py   # Standalone service runner
+│   ├── classifier/          # AI data extraction
+│   ├── matcher/             # Eligibility checking
+│   └── assistant/           # Q&A chatbot (main product)
+│
+├── shared/                   # Common utilities
+│   ├── database.py          # SQLite operations
+│   ├── models.py            # Data models (Visa, CrawledPage, etc.)
+│   ├── config_manager.py    # Configuration handling
+│   └── logger.py            # Logging
+│
+├── pages/                    # Streamlit UI pages
+│   ├── 1_🕷️_Crawler.py
+│   ├── 2_📊_Classifier.py
+│   ├── 3_🔍_Matcher.py
+│   ├── 4_💬_Assistant.py    # MAIN PRODUCT
+│   ├── 5_⚙️_Settings.py
+│   ├── 6_💾_Database.py
+│   └── 7_🌐_Global_Config.py
+│
+├── data/
+│   └── immigration.db       # SQLite database (single source of truth)
+│
+├── tests/                    # Automated tests
+└── docs/                     # Documentation
+```
+
+---
+
+## Essential Commands
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+playwright install chromium
+
+# Configure API keys
+cp .env.example .env
+# Edit .env and add OPENROUTER_API_KEY or OPENAI_API_KEY
+
+# Start crawler service (required for browser-based crawling)
+start-crawler-service.bat    # Windows
+./start-crawler-service.sh   # Linux/Mac
+
+# Start main UI
+streamlit run app.py
+
+# Run tests
+python -m pytest tests/
+
+# Database inspection
+sqlite3 data/immigration.db
+```
+
+---
+
+## Architecture: Engine/Fuel Pattern
+
+Every service follows this layered architecture:
+
+```
+┌─────────────────────────────────────────────┐
+│  CONTROLLER (interface.py)                  │  ← UI-facing, has callbacks
+├─────────────────────────────────────────────┤
+│  SERVICE (interface.py)                     │  ← Clean Python API
+├─────────────────────────────────────────────┤
+│  ENGINE (engine.py)                         │  ← Pure business logic
+├─────────────────────────────────────────────┤
+│  REPOSITORY (repository.py)                 │  ← Database access only
+├─────────────────────────────────────────────┤
+│  MODELS (shared/models.py)                  │  ← Data structures
+│  DATABASE (shared/database.py)              │  ← SQLite operations
+└─────────────────────────────────────────────┘
+```
+
+### Layer Rules
+
+| Layer | DO | DON'T |
+|-------|-----|-------|
+| **Repository** | CRUD operations, return Models | Business logic, UI code |
+| **Engine** | Business logic, use Repository | Import Database directly, UI code |
+| **Service** | Clean API, setup/initialization | Callbacks, UI concerns |
+| **Controller** | Callbacks, progress tracking | Direct database access |
+
+### Data Flow
+```
+UI → Controller → Service → Engine → Repository → Database
+```
+
+---
+
+## Crawler Service (Standalone FastAPI)
+
+The crawler runs as a **standalone FastAPI service** to avoid Playwright threading issues:
+
+```
+┌─────────────────────┐     HTTP/REST      ┌─────────────────────┐
+│   Streamlit App     │◄──────────────────►│  Crawler Service    │
+│   (UI Client)       │                    │  (FastAPI + Uvicorn)│
+└─────────────────────┘                    └──────────┬──────────┘
+         │                                            │
+         ▼                                            ▼
+┌─────────────────────┐                    ┌─────────────────────┐
+│   SQLite Database   │◄───────────────────│  Browser Crawler    │
+│   (Shared Storage)  │                    │  (Playwright)       │
+└─────────────────────┘                    └─────────────────────┘
+```
+
+### REST API Endpoints (localhost:8001)
+- `GET /health` - Service health check
+- `POST /crawl` - Start crawl job
+- `GET /status/{job_id}` - Get job status
+- `GET /jobs` - List all jobs
+- `DELETE /jobs/{job_id}` - Cancel pending job
+
+### Two Crawler Modes
+- **Simple Mode**: Fast HTTP requests (may be blocked by bot detection)
+- **Browser Mode**: Playwright automation (slower but bypasses 403 errors)
+
+See `docs/CRAWLER_SERVICE.md` for full API documentation.
+
+---
+
+## Key Patterns
+
+### Database Access (Always via Repository)
+```python
+# CORRECT - In engine.py
+def process(self):
+    data = self.repo.get_data()  # Via repository
+
+# WRONG - Never in engine.py
+from shared.database import Database  # Don't import Database in Engine
+```
+
+### Model Usage (Always return Models)
+```python
+# CORRECT - In repository.py
+def get_visas(self) -> List[Visa]:
+    return [Visa.from_db_row(r) for r in rows]
+
+# WRONG
+def get_visas(self) -> List[dict]:  # Don't return dicts
+```
+
+### Controller Callbacks
+```python
+def crawl_with_progress(
+    self,
+    on_start: Optional[Callable] = None,
+    on_progress: Optional[Callable] = None,  # (current, total, item_name)
+    on_complete: Optional[Callable] = None,
+    on_error: Optional[Callable] = None
+) -> Dict:
+```
+
+---
+
+## Configuration
+
+**Priority (highest to lowest):**
+1. Runtime parameters (function arguments)
+2. Database settings (`settings` table)
+3. Service config (`services/*/config.yaml`)
+4. Environment variables (`.env` file)
+
+### Required Environment Variables
+```bash
+# API Keys (choose one)
+OPENROUTER_API_KEY=your_key_here
+OPENAI_API_KEY=your_key_here
+```
+
+### Free LLM Models (via OpenRouter)
+- `google/gemini-2.0-flash-001:free` - Fast, good quality
+- `meta-llama/llama-3.2-3b-instruct:free` - Lightweight
+
+---
+
+## Database Schema
+
+Key tables (all with versioning via `version` and `is_latest` columns):
+
+- `crawled_pages` - Raw scraped HTML content
+- `visas` - Structured visa programs data
+- `general_content` - Non-visa immigration content
+- `clients` - User profiles for personalization
+- `eligibility_checks` - Audit trail for matcher
+- `embeddings` - Semantic search vectors (optional)
+- `settings` - Configuration storage
+
+---
+
+## Adding New Features
+
+### 1. Define Model (`shared/models.py`)
+```python
+@dataclass
+class MyModel:
+    field1: str
+    field2: int
+
+    @classmethod
+    def from_db_row(cls, row: dict) -> 'MyModel':
+        return cls(field1=row['field1'], field2=row['field2'])
+
+    def to_dict(self) -> dict:
+        return {'field1': self.field1, 'field2': self.field2}
+```
+
+### 2. Create Repository (`services/myservice/repository.py`)
+```python
+class MyRepository:
+    def __init__(self):
+        self.db = Database()
+
+    def get_data(self) -> List[MyModel]:
+        return self.db.get_my_data()
+```
+
+### 3. Create Engine (`services/myservice/engine.py`)
+```python
+class MyEngine:
+    def __init__(self, config: dict, repository: MyRepository):
+        self.config = config
+        self.repo = repository  # NO Database import!
+
+    def process(self):
+        data = self.repo.get_data()
+        # Business logic here
+```
+
+### 4. Create Interfaces (`services/myservice/interface.py`)
+```python
+class MyService:  # Clean API
+    def __init__(self):
+        self.repo = MyRepository()
+        self.engine = MyEngine(config, self.repo)
+
+    def process(self):
+        return self.engine.process()
+
+class MyController:  # UI-facing with callbacks
+    def __init__(self):
+        self.service = MyService()
+
+    def process_with_progress(self, on_complete=None):
+        result = self.service.process()
+        if on_complete:
+            on_complete(result)
+```
+
+---
+
+## Testing
+
+```bash
+# Run all tests
+python -m pytest tests/
+
+# Run specific test file
+python -m pytest tests/test_crawler.py
+
+# Property-based tests (using Hypothesis)
+python -m pytest tests/test_*_properties.py
+```
+
+### Test Pattern
+```python
+# Mock repository for engine testing
+class MockRepo:
+    def get_data(self):
+        return [MyModel("test", 42)]
+
+def test_engine():
+    engine = MyEngine(config, MockRepo())
+    result = engine.process()
+    assert result['status'] == 'success'
+```
+
+---
+
+## Common Mistakes to Avoid
+
+1. **Engine importing Database** - Use repository instead
+2. **Repository with business logic** - Keep it to pure data access
+3. **Service methods with callbacks** - Callbacks belong in Controller only
+4. **Returning dicts instead of models** - Always return model objects
+5. **Using ThreadPoolExecutor with Playwright** - Causes threading errors
+6. **Forgetting both visas AND general_content for LLM** - Always include both
+
+---
+
+## Key Documentation
+
+| File | Purpose |
+|------|---------|
+| `docs/PROJECT_MASTER_PLAN.md` | Complete project overview |
+| `docs/CRAWLER_SERVICE.md` | Crawler REST API documentation |
+| `docs/QUICK_REFERENCE.md` | Common tasks and troubleshooting |
+| `docs/FILE_ORGANIZATION.md` | File structure guide |
+| `GETTING_STARTED.md` | First-time setup guide |
+
+---
+
+## Remember
+
+**This is a CONTEXT GENERATION SYSTEM for an LLM-powered immigration assistant.**
+
+- **Crawler** → Gathers text context from government sites
+- **Classifier** → Structures text context into visa/general_content
+- **Database** → Stores text context
+- **Retriever** → Finds relevant context for queries
+- **LLM** → Reads context and generates answers
+- **Assistant UI** → **What tourism offices use daily**
+
+Every component exists to make the LLM smarter and more helpful.

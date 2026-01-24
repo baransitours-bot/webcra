@@ -1,4 +1,0 @@
-# file: C:\Users\user\Desktop\immigration-crawler-demo\immigration-crawler-demo\shared\config_manager.py
-# hypothesis_version: 6.148.7
-
-[0.3, 2.0, 2000, '.', '.env', '0', '1', 'DELETE FROM settings', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', '_', 'api_key', 'base_url', 'bool', 'boolean', 'classifier', 'code', 'config.yaml', 'countries', 'crawler.delay', 'crawler.max_depth', 'crawler.max_pages', 'data/immigration.db', 'delay', 'extraction_schema', 'false', 'float', 'global', 'int', 'integer', 'key', 'llm.max_tokens', 'llm.model', 'llm.provider', 'llm.temperature', 'max_depth', 'max_pages', 'max_tokens', 'model', 'name', 'no', 'openai', 'openrouter', 'provider', 'r', 'seed_urls', 'string', 'temperature', 'true', 'type', 'value', 'yes']

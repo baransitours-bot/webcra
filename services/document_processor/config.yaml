@@ -1,0 +1,44 @@
+# Document Processor Configuration
+
+# Upload settings
+upload_dir: "data/uploads"
+max_file_size_mb: 50
+cleanup_after_days: 30
+
+# OCR settings
+ocr:
+  language: "eng"  # Tesseract language code
+  dpi: 300  # DPI for PDF to image conversion
+  enabled: true
+
+# Supported formats
+supported_formats:
+  documents:
+    - .pdf
+    - .docx
+    - .doc
+  spreadsheets:
+    - .xlsx
+    - .xls
+    - .csv
+    - .tsv
+  presentations:
+    - .pptx
+    - .ppt
+  images:
+    - .png
+    - .jpg
+    - .jpeg
+    - .tiff
+    - .bmp
+  text:
+    - .txt
+    - .md
+    - .rtf
+
+# Processing options
+processing:
+  auto_classify: false  # Auto-run classifier after extraction
+  save_original: true   # Keep original uploaded files
+  extract_tables: true  # Extract tables from documents
+  extract_images: false # Extract images from documents
