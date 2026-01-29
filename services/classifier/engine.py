@@ -1,13 +1,13 @@
 """
 Classifier Engine - CORE LOGIC LAYER
 
-Core business logic for visa extraction from text.
+Core business logic for data extraction from text.
 Uses LLM or pattern matching to extract structured data.
 Supports dual extraction: visa-specific + general immigration content.
 
-FLEXIBLE CLASSIFICATION:
+ALL DATA SAVED TO classified_data TABLE:
+- No legacy visas/general_content tables
 - Dynamic prompts from schema templates
-- Saves to unified classified_data table
 - Tracks classification runs in buckets
 
 PERFORMANCE OPTIMIZATIONS:
@@ -21,20 +21,20 @@ No direct database access - uses repository.
 import json
 from typing import Dict, List, Optional, Tuple, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from shared.models import CrawledPage, Visa, GeneralContent, ClassifiedData
+from shared.models import CrawledPage, ClassifiedData
 from shared.logger import setup_logger
 from services.classifier.repository import ClassifierRepository
 
 
 class ClassifierEngine:
     """
-    Core visa extraction logic with parallel processing.
+    Core extraction logic with parallel processing.
 
     Responsibilities:
-    - Extract visa information from text
+    - Extract visa and content information from text
     - Use LLM or fallback to patterns
     - Validate extracted data
-    - Convert to Visa model
+    - Save to unified classified_data table
     - Process multiple pages concurrently
     - Support flexible classification with dynamic templates
 
@@ -567,16 +567,18 @@ class ClassifierEngine:
                 visa, general_content = self.extract_from_page(page)
 
                 if visa:
-                    # Save via repository
-                    self.repo.save_visa(visa)
+                    # Save via repository to classified_data
+                    page_id = getattr(page, 'id', None)
+                    self.repo.save_visa_as_classified(visa, source_page_id=page_id)
                     visas_extracted += 1
-                    self.logger.info(f"[{i}/{len(pages)}] ✓ Visa: {visa.visa_type}")
+                    self.logger.info(f"[{i}/{len(pages)}] ✓ Visa: {visa['visa_type']}")
 
                 if general_content:
-                    # Save general content
-                    self.repo.save_general_content(general_content)
+                    # Save general content to classified_data
+                    page_id = getattr(page, 'id', None)
+                    self.repo.save_general_content_as_classified(general_content, source_page_id=page_id)
                     general_content_extracted += 1
-                    self.logger.info(f"[{i}/{len(pages)}] ✓ General: {general_content.title[:50]}")
+                    self.logger.info(f"[{i}/{len(pages)}] ✓ General: {general_content['title'][:50]}")
 
                 if not visa and not general_content:
                     self.logger.debug(f"[{i}/{len(pages)}] No content extracted")
@@ -631,14 +633,14 @@ class ClassifierEngine:
 
                     # Collect results for batch processing
                     if visa:
-                        visa_batch.append(visa)
+                        visa_batch.append((visa, page))
                         visas_extracted += 1
-                        self.logger.info(f"[{completed}/{len(pages)}] ✓ Visa: {visa.visa_type}")
+                        self.logger.info(f"[{completed}/{len(pages)}] ✓ Visa: {visa['visa_type']}")
 
                     if general_content:
-                        general_batch.append(general_content)
+                        general_batch.append((general_content, page))
                         general_content_extracted += 1
-                        self.logger.info(f"[{completed}/{len(pages)}] ✓ General: {general_content.title[:50]}")
+                        self.logger.info(f"[{completed}/{len(pages)}] ✓ General: {general_content['title'][:50]}")
 
                     if not visa and not general_content:
                         self.logger.debug(f"[{completed}/{len(pages)}] No content extracted")
@@ -686,7 +688,7 @@ class ClassifierEngine:
             'errors': errors
         }
 
-    def _extract_from_page_safe(self, page: CrawledPage) -> Tuple[Optional[Visa], Optional[GeneralContent]]:
+    def _extract_from_page_safe(self, page: CrawledPage) -> Tuple[Optional[Dict], Optional[Dict]]:
         """
         Thread-safe wrapper for extract_from_page with error handling.
 
@@ -694,7 +696,7 @@ class ClassifierEngine:
             page: CrawledPage object
 
         Returns:
-            Tuple of (Visa or None, GeneralContent or None)
+            Tuple of (visa_data dict or None, general_content_data dict or None)
         """
         try:
             return self.extract_from_page(page)
@@ -717,33 +719,35 @@ class ClassifierEngine:
             self.logger.error(f"Error extracting from {page_id}: {e}")
             return None, None
 
-    def _save_visa_batch(self, visas: List[Visa]):
+    def _save_visa_batch(self, visas: list):
         """
         Save multiple visas in one batch operation.
 
         Args:
-            visas: List of Visa objects to save
+            visas: List of (visa_data, page) tuples to save
         """
-        for visa in visas:
+        for visa_data, page in visas:
             try:
-                self.repo.save_visa(visa)
+                page_id = getattr(page, 'id', None)
+                self.repo.save_visa_as_classified(visa_data, source_page_id=page_id)
             except Exception as e:
-                self.logger.error(f"Error saving visa {visa.visa_type}: {e}")
+                self.logger.error(f"Error saving visa {visa_data.get('visa_type', 'unknown')}: {e}")
 
-    def _save_general_batch(self, content_list: List[GeneralContent]):
+    def _save_general_batch(self, content_list: list):
         """
         Save multiple general content items in one batch operation.
 
         Args:
-            content_list: List of GeneralContent objects to save
+            content_list: List of (content_data, page) tuples to save
         """
-        for content in content_list:
+        for content_data, page in content_list:
             try:
-                self.repo.save_general_content(content)
+                page_id = getattr(page, 'id', None)
+                self.repo.save_general_content_as_classified(content_data, source_page_id=page_id)
             except Exception as e:
-                self.logger.error(f"Error saving general content {content.title[:50]}: {e}")
+                self.logger.error(f"Error saving general content {content_data.get('title', 'unknown')[:50]}: {e}")
 
-    def extract_from_page(self, page: CrawledPage) -> Tuple[Optional[Visa], Optional[GeneralContent]]:
+    def extract_from_page(self, page: CrawledPage) -> Tuple[Optional[Dict], Optional[Dict]]:
         """
         Extract BOTH visa and general content from a single page (dual extraction).
 
@@ -751,7 +755,7 @@ class ClassifierEngine:
             page: CrawledPage object
 
         Returns:
-            Tuple of (Visa object or None, GeneralContent object or None)
+            Tuple of (visa_data dict or None, general_content_data dict or None)
         """
         try:
             # Handle both CrawledPage objects and dictionaries (for robust data access)
@@ -773,7 +777,7 @@ class ClassifierEngine:
                 self.logger.info(f"⚠️ Using PATTERN extraction (LLM not available) for: {page.title[:50]}")
                 # Fallback to visa-only extraction for pattern-based
                 visa_data = self._extract_with_patterns(page.content, page.country, page)
-                visa = self._create_visa_model(visa_data, page) if visa_data else None
+                visa = self._create_visa_data(visa_data, page) if visa_data else None
                 return visa, None
 
         except Exception as e:
@@ -786,24 +790,24 @@ class ClassifierEngine:
                 self.logger.error(f"Page attributes: {dir(page)}")
             raise  # Re-raise to see full traceback
 
-    def extract_visa_from_page(self, page: CrawledPage) -> Optional[Visa]:
+    def extract_visa_from_page(self, page: CrawledPage) -> Optional[Dict]:
         """
-        Extract visa information from a single page (legacy method).
+        Extract visa information from a single page.
         Use extract_from_page() for dual extraction.
 
         Args:
             page: CrawledPage object
 
         Returns:
-            Visa object or None if no visa found
+            visa_data dict or None if no visa found
         """
         visa, _ = self.extract_from_page(page)
         return visa
 
-    def _extract_with_llm_dual(self, text: str, country: str, page: CrawledPage) -> Tuple[Optional[Visa], Optional[GeneralContent]]:
+    def _extract_with_llm_dual(self, text: str, country: str, page: CrawledPage) -> Tuple[Optional[Dict], Optional[Dict]]:
         """
         Use LLM to extract BOTH visa and general content (dual extraction).
-        Returns array with both types if both are present.
+        Returns dicts for both types if both are present.
 
         PERFORMANCE: Limits text length to prevent memory issues and reduce LLM costs.
         """
@@ -933,14 +937,14 @@ class ClassifierEngine:
                 data = self._normalize_llm_data(data, item_type)
 
                 if item_type == 'visa' and data.get('visa_type'):
-                    # Create Visa model
-                    visa = self._create_visa_model(data, page)
-                    self.logger.info(f"✅ LLM extracted VISA: {visa.visa_type}")
+                    # Create visa dict
+                    visa = self._create_visa_data(data, page)
+                    self.logger.info(f"✅ LLM extracted VISA: {visa['visa_type']}")
 
                 elif item_type == 'general' and data.get('content_type'):
-                    # Create GeneralContent model
-                    general_content = self._create_general_content_model(data, page)
-                    self.logger.info(f"✅ LLM extracted GENERAL: {general_content.title[:50]}")
+                    # Create general content dict
+                    general_content = self._create_general_content_data(data, page)
+                    self.logger.info(f"✅ LLM extracted GENERAL: {general_content['title'][:50]}")
 
             if not visa and not general_content:
                 self.logger.warning(f"⚠️ LLM returned no extractable content")
@@ -984,12 +988,12 @@ class ClassifierEngine:
                                             data = self._normalize_llm_data(data, item_type)
 
                                             if item_type == 'visa' and data.get('visa_type'):
-                                                visa = self._create_visa_model(data, page)
-                                                self.logger.info(f"✅ LLM extracted VISA (partial): {visa.visa_type}")
+                                                visa = self._create_visa_data(data, page)
+                                                self.logger.info(f"✅ LLM extracted VISA (partial): {visa['visa_type']}")
                                                 return visa, None
                                             elif item_type == 'general' and data.get('content_type'):
-                                                general_content = self._create_general_content_model(data, page)
-                                                self.logger.info(f"✅ LLM extracted GENERAL (partial): {general_content.title[:50]}")
+                                                general_content = self._create_general_content_data(data, page)
+                                                self.logger.info(f"✅ LLM extracted GENERAL (partial): {general_content['title'][:50]}")
                                                 return None, general_content
                                     except:
                                         pass
@@ -1198,23 +1202,21 @@ Return ONLY valid JSON, no other text."""
             'documents_required': []
         }
 
-    def _create_visa_model(self, data: Dict, page: CrawledPage) -> Visa:
-        """Convert extracted data to Visa model"""
-        from datetime import datetime
-        return Visa(
-            visa_type=data.get('visa_type', f'{page.country} Visa'),
-            country=page.country,
-            category=data.get('category', 'unknown'),
-            requirements=data.get('requirements', {}),
-            fees=data.get('fees', {}),
-            processing_time=data.get('processing_time', ''),
-            documents_required=data.get('documents_required', []),
-            source_urls=[page.url],
-            created_at=datetime.now().isoformat()
-        )
+    def _create_visa_data(self, data: Dict, page: CrawledPage) -> Dict:
+        """Convert extracted data to visa dict for classified_data storage"""
+        return {
+            'visa_type': data.get('visa_type', f'{page.country} Visa'),
+            'country': page.country,
+            'category': data.get('category', 'unknown'),
+            'requirements': data.get('requirements', {}),
+            'fees': data.get('fees', {}),
+            'processing_time': data.get('processing_time', ''),
+            'documents_required': data.get('documents_required', []),
+            'source_urls': [page.url]
+        }
 
-    def _create_general_content_model(self, data: Dict, page) -> GeneralContent:
-        """Convert extracted data to GeneralContent model with robust page handling"""
+    def _create_general_content_data(self, data: Dict, page) -> Dict:
+        """Convert extracted data to general content dict for classified_data storage"""
         # Handle both CrawledPage objects and dictionaries
         if hasattr(page, 'url'):
             source_url = page.url
@@ -1231,7 +1233,7 @@ Return ONLY valid JSON, no other text."""
             page_title = ""
             page_country = ""
             page_links = []
-        
+
         # Get application links from LLM extraction
         app_links = data.get('application_links', [])
 
@@ -1248,16 +1250,14 @@ Return ONLY valid JSON, no other text."""
                             link_obj['url'] = url
                             break
 
-        from datetime import datetime
-        return GeneralContent(
-            country=page_country,
-            title=data.get('title', page_title or 'Immigration Information'),
-            content_type=data.get('content_type', 'overview'),
-            summary=data.get('summary', ''),
-            key_points=data.get('key_points', []),
-            content=data.get('content', ''),
-            application_links=app_links,
-            source_url=source_url,
-            metadata=data.get('metadata', {}),
-            created_at=datetime.now().isoformat()
-        )
+        return {
+            'country': page_country,
+            'title': data.get('title', page_title or 'Immigration Information'),
+            'content_type': data.get('content_type', 'overview'),
+            'summary': data.get('summary', ''),
+            'key_points': data.get('key_points', []),
+            'content': data.get('content', ''),
+            'application_links': app_links,
+            'source_url': source_url,
+            'metadata': data.get('metadata', {})
+        }

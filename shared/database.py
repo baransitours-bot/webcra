@@ -518,13 +518,16 @@ class Database:
             """), {'url': url})
             return [dict(row._mapping) for row in result.fetchall()]
 
-    # ============ VISAS ============
+    # ============ VISAS (DEPRECATED) ============
 
     def save_visa(self, visa_type: str, country: str, category: str,
                   requirements: Dict, fees: Dict, processing_time: str,
                   documents_required: List = None, timeline_stages: Dict = None,
                   cost_breakdown: Dict = None, source_urls: List = None) -> int:
-        """Save visa with automatic versioning"""
+        """
+        DEPRECATED: Use save_classified_data() with classification_type='visa' instead.
+        Save visa with automatic versioning
+        """
         with self.get_connection() as conn:
             # Get max version
             result = conn.execute(text("""
@@ -563,7 +566,7 @@ class Database:
             return result.lastrowid
 
     def get_latest_visas(self, country: Optional[str] = None) -> List[Dict]:
-        """Get latest version of all visas"""
+        """DEPRECATED: Use get_classified_data(classification_type='visa'). Get latest version of all visas"""
         with self.get_connection() as conn:
             if country:
                 result = conn.execute(text("""
@@ -589,7 +592,7 @@ class Database:
             return visas
 
     def get_visas(self, country: Optional[str] = None) -> List[Visa]:
-        """Get visas as Visa model objects"""
+        """DEPRECATED: Use get_classified_data(classification_type='visa'). Get visas as Visa model objects"""
         rows = self.get_latest_visas(country)
         return load_visas_from_rows(rows)
 
@@ -603,14 +606,14 @@ class Database:
             """), {'visa_type': visa_type, 'country': country})
             return [dict(row._mapping) for row in result.fetchall()]
 
-    # ============ GENERAL CONTENT ============
+    # ============ GENERAL CONTENT (DEPRECATED) ============
 
     def save_general_content(
         self, country: str, title: str, content_type: str, summary: str,
         key_points: List[str], content: str, application_links: List[Dict[str, str]],
         source_url: str, metadata: Dict
     ) -> int:
-        """Save general immigration content with versioning"""
+        """DEPRECATED: Use save_classified_data(classification_type='general_content'). Save general immigration content"""
         with self.get_connection() as conn:
             # Get max version
             result = conn.execute(text("""
@@ -646,7 +649,7 @@ class Database:
     def get_general_content(
         self, country: Optional[str] = None, content_type: Optional[str] = None
     ) -> List['GeneralContent']:
-        """Get general content as GeneralContent model objects"""
+        """DEPRECATED: Use get_classified_data(classification_type='general_content'). Get general content"""
         from shared.models import GeneralContent
 
         with self.get_connection() as conn:
@@ -1513,3 +1516,41 @@ class Database:
                 "DELETE FROM classified_data WHERE classification_type = :type"
             ), {'type': classification_type})
             return result.rowcount
+
+    # ============ HELPER METHODS ============
+
+    def get_classified_page_ids(self) -> set:
+        """
+        Get set of page IDs that have been classified.
+        Used to determine which crawled pages have been processed.
+        """
+        with self.get_connection() as conn:
+            result = conn.execute(text("""
+                SELECT DISTINCT source_page_id FROM classified_data
+                WHERE source_page_id IS NOT NULL AND is_latest = TRUE
+            """))
+            return {row[0] for row in result.fetchall()}
+
+    def get_legacy_visa_count(self) -> int:
+        """
+        Get count of legacy visas (if table exists).
+        Used for migration status checks.
+        """
+        with self.get_connection() as conn:
+            try:
+                result = conn.execute(text("SELECT COUNT(*) FROM visas WHERE is_latest = TRUE"))
+                return result.fetchone()[0]
+            except Exception:
+                return 0
+
+    def get_legacy_general_content_count(self) -> int:
+        """
+        Get count of legacy general content (if table exists).
+        Used for migration status checks.
+        """
+        with self.get_connection() as conn:
+            try:
+                result = conn.execute(text("SELECT COUNT(*) FROM general_content WHERE is_latest = TRUE"))
+                return result.fetchone()[0]
+            except Exception:
+                return 0

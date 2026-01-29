@@ -24,18 +24,23 @@ def render_results_tab():
         """)
         
         db = Database()
-        
-        # Check if legacy data exists
-        legacy_visas = db.get_visas()
-        legacy_general = db.get_general_content()
-        
+
+        # Check if legacy data exists (tables may have been dropped)
+        try:
+            legacy_visas = db.get_legacy_visa_count()
+            legacy_general = db.get_legacy_general_content_count()
+        except Exception:
+            # Legacy tables don't exist or have been dropped
+            legacy_visas = 0
+            legacy_general = 0
+
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.metric("Legacy Visas", len(legacy_visas))
+            st.metric("Legacy Visas", legacy_visas)
         with col2:
-            st.metric("Legacy General Content", len(legacy_general))
+            st.metric("Legacy General Content", legacy_general)
         with col3:
-            total_legacy = len(legacy_visas) + len(legacy_general)
+            total_legacy = legacy_visas + legacy_general
             st.metric("Total to Migrate", total_legacy)
         
         # Check if already migrated

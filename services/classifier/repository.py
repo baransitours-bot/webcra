@@ -2,13 +2,13 @@
 Classifier Repository - FUEL TRANSPORT LAYER
 
 Handles data flow for the classifier service.
-Gets crawled pages, saves extracted visas and general content.
-Supports both legacy tables and new flexible classification system.
+Gets crawled pages, saves extracted data to classified_data table.
+Uses the flexible classification system with schema templates.
 """
 
 from typing import List, Optional, Dict
 from shared.database import Database
-from shared.models import CrawledPage, Visa, GeneralContent, ClassifiedData, load_pages_from_rows
+from shared.models import CrawledPage, ClassifiedData, load_pages_from_rows
 
 
 class ClassifierRepository:
@@ -120,79 +120,6 @@ class ClassifierRepository:
             rows = [dict(row._mapping) for row in result.fetchall()]
             return load_pages_from_rows(rows)
 
-    # ============ LEGACY METHODS (kept for backward compatibility) ============
-
-    def save_visa(self, visa: Visa) -> int:
-        """
-        Save extracted visa to database (LEGACY).
-
-        Args:
-            visa: Visa model object
-
-        Returns:
-            Visa ID
-        """
-        return self.db.save_visa(
-            visa_type=visa.visa_type,
-            country=visa.country,
-            category=visa.category,
-            requirements=visa.requirements,
-            fees=visa.fees,
-            processing_time=visa.processing_time,
-            documents_required=visa.documents_required,
-            source_urls=visa.source_urls
-        )
-
-    def get_visas(self, country: Optional[str] = None) -> List[Visa]:
-        """
-        Get all extracted visas (LEGACY).
-
-        Args:
-            country: Optional country filter
-
-        Returns:
-            List of Visa objects
-        """
-        return self.db.get_visas(country=country)
-
-    def get_visa_count(self) -> int:
-        """Get total number of visas (LEGACY)"""
-        return len(self.db.get_visas())
-
-    def save_general_content(self, content: GeneralContent) -> int:
-        """
-        Save extracted general immigration content to database (LEGACY).
-
-        Args:
-            content: GeneralContent model object
-
-        Returns:
-            Content ID
-        """
-        return self.db.save_general_content(
-            country=content.country,
-            title=content.title,
-            content_type=content.content_type,
-            summary=content.summary,
-            key_points=content.key_points,
-            content=content.content,
-            application_links=content.application_links,
-            source_url=content.source_url,
-            metadata=content.metadata
-        )
-
-    def get_general_content(self, country: Optional[str] = None) -> List[GeneralContent]:
-        """
-        Get all extracted general content (LEGACY).
-
-        Args:
-            country: Optional country filter
-
-        Returns:
-            List of GeneralContent objects
-        """
-        return self.db.get_general_content(country=country)
-
     # ============ FLEXIBLE CLASSIFICATION METHODS ============
 
     def save_classified_data(
@@ -234,66 +161,43 @@ class ClassifierRepository:
             validation_errors=validation_errors
         )
 
-    def save_visa_as_classified(self, visa: Visa, source_page_id: int = None) -> int:
+    def save_visa_as_classified(self, visa_data: Dict, source_page_id: int = None) -> int:
         """
-        Save a Visa using the new flexible system.
-        
+        Save visa data using the flexible classification system.
+
         Args:
-            visa: Visa model object
+            visa_data: Dict with visa fields (visa_type, country, category, requirements, fees, etc.)
             source_page_id: Source page ID
-            
+
         Returns:
             ID of saved record
         """
-        data = {
-            'visa_type': visa.visa_type,
-            'country': visa.country,
-            'category': visa.category,
-            'requirements': visa.requirements,
-            'fees': visa.fees,
-            'processing_time': visa.processing_time,
-            'documents_required': visa.documents_required,
-            'source_urls': visa.source_urls
-        }
-        
         return self.save_classified_data(
             classification_type='visa',
-            schema_template_id='visa_template_v1',
-            data=data,
-            title=visa.visa_type,
-            country=visa.country,
+            schema_template_id='visa_standard_v2',
+            data=visa_data,
+            title=visa_data.get('visa_type', 'Unknown Visa'),
+            country=visa_data.get('country', ''),
             source_page_id=source_page_id
         )
 
-    def save_general_content_as_classified(self, content: GeneralContent, source_page_id: int = None) -> int:
+    def save_general_content_as_classified(self, content_data: Dict, source_page_id: int = None) -> int:
         """
-        Save GeneralContent using the new flexible system.
-        
+        Save general content using the flexible classification system.
+
         Args:
-            content: GeneralContent model object
+            content_data: Dict with content fields (title, content_type, country, summary, etc.)
             source_page_id: Source page ID
-            
+
         Returns:
             ID of saved record
         """
-        data = {
-            'title': content.title,
-            'content_type': content.content_type,
-            'country': content.country,
-            'summary': content.summary,
-            'key_points': content.key_points,
-            'content': content.content,
-            'application_links': content.application_links,
-            'source_url': content.source_url,
-            'metadata': content.metadata
-        }
-        
         return self.save_classified_data(
             classification_type='general_content',
-            schema_template_id='general_content_template_v1',
-            data=data,
-            title=content.title,
-            country=content.country,
+            schema_template_id='general_content_standard_v2',
+            data=content_data,
+            title=content_data.get('title', 'Unknown Content'),
+            country=content_data.get('country', ''),
             source_page_id=source_page_id
         )
 

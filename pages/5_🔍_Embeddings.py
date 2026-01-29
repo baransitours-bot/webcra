@@ -134,12 +134,12 @@ This allows the Assistant to understand meaning, not just match keywords.
 - If cache files are deleted or corrupted
 """)
 
-# Get data counts
-visas = db.get_visas()
-general_content = db.get_general_content()
+# Get data counts from classified_data table
+visa_data = db.get_classified_data(classification_type='visa')
+general_data = db.get_classified_data(classification_type='general_content')
 
-visa_count = len(visas) if visas else 0
-general_count = len(general_content) if general_content else 0
+visa_count = len(visa_data) if visa_data else 0
+general_count = len(general_data) if general_data else 0
 
 col1, col2 = st.columns(2)
 
@@ -156,8 +156,8 @@ with col1:
     if st.button("📥 Index Visas", type="primary", disabled=visa_count == 0):
         with st.spinner("Indexing visas... This may take 1-2 minutes for 100+ visas"):
             try:
-                st.write(f"📊 Converting {len(visas)} visa objects to dicts...")
-                visa_dicts = [v.to_dict() for v in visas]
+                st.write(f"📊 Converting {len(visa_data)} classified visa records to dicts...")
+                visa_dicts = [v.get('data', v) if isinstance(v, dict) else v for v in visa_data]
                 st.write(f"✅ Converted {len(visa_dicts)} visas")
 
                 st.write(f"🔄 Starting indexing...")
@@ -189,8 +189,8 @@ with col2:
     if st.button("📥 Index General Content", type="primary", disabled=general_count == 0):
         with st.spinner("Indexing general content..."):
             try:
-                st.write(f"📊 Converting {len(general_content)} content objects to dicts...")
-                content_dicts = [c.to_dict() for c in general_content]
+                st.write(f"📊 Converting {len(general_data)} classified content records to dicts...")
+                content_dicts = [c.get('data', c) if isinstance(c, dict) else c for c in general_data]
                 st.write(f"✅ Converted {len(content_dicts)} items")
 
                 st.write(f"🔄 Starting indexing...")
@@ -223,9 +223,9 @@ with col1:
     if st.button("📥 Index All Content", type="primary", disabled=(visa_count + general_count) == 0):
         with st.spinner(f"Indexing {visa_count} visas + {general_count} general items..."):
             try:
-                st.write(f"📊 Preparing data...")
-                visa_dicts = [v.to_dict() for v in visas] if visas else []
-                content_dicts = [c.to_dict() for c in general_content] if general_content else []
+                st.write(f"📊 Preparing data from classified_data...")
+                visa_dicts = [v.get('data', v) if isinstance(v, dict) else v for v in visa_data] if visa_data else []
+                content_dicts = [c.get('data', c) if isinstance(c, dict) else c for c in general_data] if general_data else []
                 st.write(f"✅ Prepared {len(visa_dicts)} visas + {len(content_dicts)} general items")
 
                 st.write(f"🔄 Indexing all content...")

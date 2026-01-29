@@ -4,15 +4,19 @@ Data Models - Clear structures for all data in the system
 These classes make it easy to understand what data exists and how it's structured.
 Use these instead of raw dictionaries for better code clarity.
 
+IMPORTANT: The primary data model is now ClassifiedData which stores all
+extracted data in a unified table. The Visa and GeneralContent classes
+are kept for backward compatibility but new code should use ClassifiedData.
+
 Usage:
-    from shared.models import Visa, UserProfile, CrawledPage
+    from shared.models import ClassifiedData, CrawledPage
 
-    # Load visa from database
-    visa = Visa.from_db_row(row)
+    # Load classified data from database
+    data = ClassifiedData.from_db_row(row)
 
-    # Access typed properties
-    print(visa.country)
-    print(visa.requirements.age_range)
+    # Access data fields
+    print(data.country)
+    print(data.data.get('visa_type'))
 """
 
 from dataclasses import dataclass, field, asdict
@@ -21,15 +25,16 @@ from datetime import datetime
 import json
 
 
-# ============ VISA DATA ============
+# ============ VISA DATA (DEPRECATED) ============
 
 @dataclass
 class Visa:
     """
     A visa type with all its information.
 
-    This is the main data structure for visa information.
-    All services use this to work with visa data.
+    DEPRECATED: Use ClassifiedData with classification_type='visa' instead.
+    This class is kept for backward compatibility with legacy code.
+    New code should use ClassifiedData.from_db_row() and access data via data dict.
     """
     # Required fields
     visa_type: str
@@ -225,16 +230,16 @@ class Visa:
         )
 
 
-# ============ GENERAL CONTENT ============
+# ============ GENERAL CONTENT (DEPRECATED) ============
 
 @dataclass
 class GeneralContent:
     """
     General immigration information (not visa-specific).
 
-    Stores guides, FAQs, processes, requirements, timelines, and overviews
-    extracted from immigration websites to provide comprehensive context
-    for answering broad immigration questions.
+    DEPRECATED: Use ClassifiedData with classification_type='general_content' instead.
+    This class is kept for backward compatibility with legacy code.
+    New code should use ClassifiedData.from_db_row() and access data via data dict.
     """
     # Required fields
     country: str
@@ -654,7 +659,8 @@ def load_visas_from_rows(rows: List[dict]) -> List[Visa]:
     """
     Convert database rows to Visa objects.
 
-    Convenience function for loading multiple visas.
+    DEPRECATED: Use ClassifiedData.from_db_row() for new code.
+    This function is kept for backward compatibility.
 
     Args:
         rows: List of dictionaries from database

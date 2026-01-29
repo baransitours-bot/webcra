@@ -182,22 +182,14 @@ class ResultsTab:
                                      search_term.lower() in p['title'].lower() or
                                      search_term.lower() in p['url'].lower()]
 
-                # Classification filter
-                if classification_filter == "Classified":
-                    # Get URLs of classified pages
-                    visas = db.get_visas()
-                    classified_urls = set()
-                    for visa in visas:
-                        if visa.source_urls:
-                            classified_urls.update(visa.source_urls)
-                    filtered_pages = [p for p in filtered_pages if p['url'] in classified_urls]
-                elif classification_filter == "Unclassified":
-                    visas = db.get_visas()
-                    classified_urls = set()
-                    for visa in visas:
-                        if visa.source_urls:
-                            classified_urls.update(visa.source_urls)
-                    filtered_pages = [p for p in filtered_pages if p['url'] not in classified_urls]
+                # Classification filter - use classified_data table
+                if classification_filter in ["Classified", "Unclassified"]:
+                    # Get IDs of classified pages from classified_data
+                    classified_page_ids = db.get_classified_page_ids()
+                    if classification_filter == "Classified":
+                        filtered_pages = [p for p in filtered_pages if p.get('id') in classified_page_ids]
+                    else:
+                        filtered_pages = [p for p in filtered_pages if p.get('id') not in classified_page_ids]
 
                 st.markdown(f"**Showing {len(filtered_pages)} of {len(pages)} pages**")
 
@@ -252,15 +244,12 @@ class ResultsTab:
                     end_idx = start_idx + items_per_page
                     page_items = filtered_pages[start_idx:end_idx]
 
-                    for page in page_items:
-                        # Check if classified
-                        visas = db.get_visas()
-                        is_classified = False
-                        for visa in visas:
-                            if page['url'] in visa.source_urls:
-                                is_classified = True
-                                break
+                    # Get classified page IDs once for all cards
+                    classified_page_ids = db.get_classified_page_ids()
 
+                    for page in page_items:
+                        # Check if classified using classified_data
+                        is_classified = page.get('id') in classified_page_ids
                         status_icon = "✅" if is_classified else "⏳"
 
                         with st.expander(f"{status_icon} {page['country'].title()} - {page['title'][:60]}"):
