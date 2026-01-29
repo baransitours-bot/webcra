@@ -58,13 +58,14 @@ class CrawlerEngine:
             'User-Agent': config['crawling']['user_agent']
         })
 
-    def crawl_country(self, country_name: str, seed_urls: List[str]) -> Dict:
+    def crawl_country(self, country_name: str, seed_urls: List[str], session_id: Optional[str] = None) -> Dict:
         """
         Crawl a country's immigration website.
 
         Args:
             country_name: Country to crawl
             seed_urls: Starting URLs
+            session_id: Optional UUID of crawl session
 
         Returns:
             Crawl statistics
@@ -100,7 +101,7 @@ class CrawlerEngine:
 
             if page:
                 # Save via repository
-                self.repo.save_page(page)
+                self.repo.save_page(page, session_id=session_id)
                 pages_saved += 1
 
                 # Add new links to queue

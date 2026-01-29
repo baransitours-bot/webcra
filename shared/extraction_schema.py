@@ -193,7 +193,7 @@ def build_extraction_prompt(schema_config: Dict, text: str, country: str) -> str
         LLM prompt string
     """
     # Truncate text if too long
-    text_sample = text[:8000] if len(text) > 8000 else text
+    text_sample = text[:5000] if len(text) > 5000 else text
 
     # Build JSON schema dynamically
     json_schema = {}
@@ -267,7 +267,12 @@ Return ONLY valid JSON, no other text."""
 
 def get_default_schema() -> str:
     """Get default schema preset name"""
-    return "standard"
+    try:
+        from shared.config_manager import ConfigManager
+        config = ConfigManager()
+        return config.get('classifier.default_preset', 'standard')
+    except Exception:
+        return "standard"
 
 
 # ============ GENERAL CONTENT EXTRACTION SCHEMA ============
@@ -293,7 +298,7 @@ def build_general_content_prompt(text: str, country: str) -> str:
     Returns:
         LLM prompt string for general content extraction
     """
-    text_sample = text[:8000] if len(text) > 8000 else text
+    text_sample = text[:5000] if len(text) > 5000 else text
 
     prompt = f"""Extract general immigration information from this webpage content.
 
@@ -358,7 +363,7 @@ def build_dual_extraction_prompt(text: str, country: str, visa_schema: Dict) -> 
     Returns:
         LLM prompt string for dual extraction
     """
-    text_sample = text[:8000] if len(text) > 8000 else text
+    text_sample = text[:5000] if len(text) > 5000 else text
 
     # Build visa fields from schema
     visa_fields = []
@@ -395,31 +400,55 @@ Extract and return as a JSON ARRAY with objects for each type found:
     {{
         "type": "visa",
         "data": {{
-            "visa_type": "Name of visa",
-            "category": "work|study|family|business|tourist|permanent|temporary",
-            "requirements": {{...}},
-            "fees": {{...}},
-            "processing_time": "...",
-            "documents_required": [...]
+            "visa_type": "Express Entry - Federal Skilled Worker",
+            "category": "work",
+            "requirements": {{
+                "age": {{"min": 18, "max": 45}},
+                "education": "Bachelor's degree or higher",
+                "experience_years": 3,
+                "language": "IELTS 6.5 or CLB 7",
+                "skills": ["Programming", "Project Management"],
+                "other": ["Valid passport"]
+            }},
+            "fees": {{
+                "application_fee": "$850 CAD",
+                "biometrics_fee": "$85 CAD",
+                "total_estimated": "$1200 CAD"
+            }},
+            "processing_time": "6-8 months",
+            "documents_required": ["Passport", "Educational certificates", "Work experience letters"]
         }}
     }},
     {{
         "type": "general",
         "data": {{
-            "content_type": "guide|faq|process|requirements|timeline|overview",
-            "title": "Page title",
-            "summary": "200-word summary",
-            "key_points": ["point 1", "point 2", ...],
-            "content": "Full content",
-            "application_links": [{{"label": "...", "url": "..."}}],
+            "content_type": "guide",
+            "title": "How to Apply for Work Permits",
+            "summary": "This guide explains the step-by-step process for applying...",
+            "key_points": ["Gather required documents", "Submit application online", "Wait for processing"],
+            "content": "Full page content...",
+            "application_links": [
+                {{"label": "Apply Online", "url": "https://example.com/apply"}},
+                {{"label": "Check Status", "url": "https://example.com/status"}}
+            ],
             "metadata": {{
-                "audience": "skilled_workers|students|families|general|newcomers|residents",
-                "difficulty": "beginner|intermediate|advanced",
-                "topics": ["immigration", "work_permit", "employment", "healthcare", "benefits", "education", "settlement", "travel", ...]
+                "audience": "skilled_workers",
+                "difficulty": "intermediate",
+                "topics": ["work_permit", "immigration"]
             }}
         }}
     }}
 ]
+
+CRITICAL DATA TYPE RULES:
+❌ WRONG: "requirements": ["age 18+", "Bachelor's degree"]
+✅ CORRECT: "requirements": {{"age": {{"min": 18}}, "education": "Bachelor's"}}
+
+❌ WRONG: "fees": [100, 200] or ["$100"]
+✅ CORRECT: "fees": {{"application_fee": "$100", "total": "$200"}}
+
+❌ WRONG: "application_links": ["https://...", "Apply here"]
+✅ CORRECT: "application_links": [{{"label": "Apply", "url": "https://..."}}]
 
 Visa Fields to Extract:
 {chr(10).join(visa_fields)}

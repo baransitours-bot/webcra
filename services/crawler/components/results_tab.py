@@ -11,12 +11,123 @@ class ResultsTab:
     """Handles results display with database view"""
 
     @staticmethod
+    def _render_sessions_view():
+        """Render the sessions overview tab"""
+        st.markdown("### 📦 Crawl Sessions")
+        st.info("Sessions group crawl runs together, allowing you to track data lineage and select specific runs for classification.")
+
+        db = Database()
+        
+        # Get all sessions
+        sessions = db.get_sessions(limit=50)
+        
+        if not sessions:
+            st.warning("No crawl sessions found. Run the crawler to create your first session.")
+            return
+
+        # Summary metrics across sessions
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Active Sessions", len(sessions))
+        with col2:
+            successful = len([s for s in sessions if s['status'] == 'completed'])
+            st.metric("Successful Runs", successful)
+        with col3:
+            total_pages = sum(s['pages_count'] for s in sessions)
+            st.metric("Total Pages in Sessions", total_pages)
+
+        # Display sessions in a table or list
+        st.markdown("---")
+        
+        # Format for dataframe
+        session_data = []
+        for s in sessions:
+            # Handle started_at - could be datetime or string
+            start_at = s.get('started_at', 'N/A')
+            if hasattr(start_at, 'strftime'):
+                start_str = start_at.strftime('%Y-%m-%d %H:%M')
+            elif isinstance(start_at, str):
+                start_str = start_at[:16].replace('T', ' ')
+            else:
+                start_str = 'N/A'
+                
+            status_icon = "✅" if s['status'] == 'completed' else "⏳" if s['status'] == 'running' else "❌"
+            
+            # Use columns as defined in crawl_sessions table: session_name, session_id, started_at
+            session_data.append({
+                'Status': f"{status_icon} {s['status'].title()}",
+                'Name': s['session_name'],
+                'Date': start_str,
+                'Pages': s.get('pages_count', s.get('pages_crawled', 0)),
+                'ID': s['session_id'][:8] + '...' if s.get('session_id') else 'N/A',
+                'Raw ID': s.get('session_id', 'N/A')
+            })
+
+        df = pd.DataFrame(session_data)
+        
+        # Custom display with selection
+        st.markdown("#### Recent Sessions")
+        
+        # Use a data editor or dataframe for overview
+        st.dataframe(
+            df[['Status', 'Name', 'Date', 'Pages', 'ID']], 
+            width="stretch",
+            hide_index=True
+        )
+
+        st.markdown("---")
+        st.markdown("#### 🔍 Session Details")
+        
+        # Session selector for details
+        session_options = {f"{s['session_name']} ({str(s.get('started_at', 'N/A'))[:10]})": s['session_id'] for s in sessions}
+        selected_session_label = st.selectbox("Select a session to view pages:", options=list(session_options.keys()))
+        selected_session_id = session_options[selected_session_label]
+        
+        if selected_session_id:
+            session = next(s for s in sessions if s['session_id'] == selected_session_id)
+            
+            # Show session stats
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.write(f"**Full ID:** `{session['session_id']}`")
+                st.write(f"**Status:** {session['status'].upper()}")
+            with col2:
+                st.write(f"**Started:** {session['started_at']}")
+                st.write(f"**Pages Count:** {session.get('pages_count', session.get('pages_crawled', 0))}")
+            with col3:
+                # Add a button to delete session (optional, but keep it for now)
+                if st.button("🗑️ Delete Session Data", key=f"del_{session['session_id']}"):
+                    st.warning("Session deletion not implemented yet in UI. Use SQL to clean up if needed.")
+
+            # Show pages in this session
+            pages = db.get_pages_by_session(selected_session_id)
+            if pages:
+                st.markdown(f"**Showing {len(pages)} pages in this session**")
+                
+                # Format pages for display
+                page_data = []
+                for p in pages:
+                    page_data.append({
+                        'Country': p['country'].title(),
+                        'Title': p['title'][:50],
+                        'URL': p['url'][:50] + '...',
+                        'Size': f"{len(p.get('content', ''))} chars"
+                    })
+                st.dataframe(pd.DataFrame(page_data), width="stretch")
+            else:
+                st.info("No pages found for this session.")
+
+    @staticmethod
     def render():
         """Render results tab with sub-tabs"""
         st.subheader("📊 Crawling Results")
 
-        # Create sub-tabs for current run vs database view
-        results_tab1, results_tab2 = st.tabs(["💾 Database View", "🔄 Current Run"])
+        # Create sub-tabs for sessions, database view, and current run
+        results_tab0, results_tab1, results_tab2 = st.tabs(["📦 Sessions", "💾 Database View", "🔄 Current Run"])
+
+        # TAB 0: Sessions View
+        with results_tab0:
+            ResultsTab._render_sessions_view()
 
         # TAB 1: Database View (All Crawled Pages)
         with results_tab1:
@@ -97,18 +208,30 @@ class ResultsTab:
                     # Create DataFrame for table view
                     table_data = []
                     for page in filtered_pages:
+                        # Handle crawled_at - could be datetime object or string
+                        crawled_at = page.get('crawled_at', 'N/A')
+                        if hasattr(crawled_at, 'strftime'):
+                            # It's a datetime object
+                            crawled_str = crawled_at.strftime('%Y-%m-%d')
+                        elif isinstance(crawled_at, str):
+                            # It's a string, just take first 10 chars
+                            crawled_str = crawled_at[:10]
+                        else:
+                            crawled_str = 'N/A'
+                        
                         table_data.append({
                             'Country': page['country'].title(),
                             'Title': page['title'][:60] + '...' if len(page['title']) > 60 else page['title'],
                             'URL': page['url'][:50] + '...' if len(page['url']) > 50 else page['url'],
+                            'Session': page.get('session_id', 'None')[:8] if page.get('session_id') else 'N/A',
                             'Content Size': f"{len(page.get('content', ''))} chars",
-                            'Crawled': page.get('crawled_at', 'N/A')[:10],
+                            'Crawled': crawled_str,
                             'Version': page.get('version', 1)
                         })
 
                     if table_data:
                         df = pd.DataFrame(table_data)
-                        st.dataframe(df, use_container_width=True, height=400)
+                        st.dataframe(df, width="stretch", height=400)
 
                         # Export
                         csv = df.to_csv(index=False)

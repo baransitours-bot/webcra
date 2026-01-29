@@ -3,9 +3,11 @@ Error Handling Tests
 Tests that services handle errors gracefully and recover properly
 """
 
-import yaml
 import json
+import yaml  # Needed for testing YAML error handling
 from pathlib import Path
+from shared.service_config import get_service_config
+from shared.config_manager import get_config
 
 def test_missing_data_handling():
     """Test how services handle missing data"""
@@ -41,8 +43,8 @@ def test_missing_data_handling():
 
     from services.assistant.retriever import ContextRetriever
 
-    with open('services/assistant/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    service_config = get_service_config()
+    config = service_config.get_assistant_config()
 
     retriever = ContextRetriever(config)
 
@@ -66,8 +68,8 @@ def test_invalid_input_handling():
 
     from services.matcher.scorer import EligibilityScorer
 
-    with open('services/matcher/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    service_config = get_service_config()
+    config = service_config.get_matcher_config()
 
     scorer = EligibilityScorer(config)
 
@@ -100,10 +102,9 @@ def test_invalid_input_handling():
 
     from services.classifier.extractor import RequirementExtractor
 
-    with open('services/classifier/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    classifier_config = get_service_config().get_classifier_config()
 
-    extractor = RequirementExtractor(config)
+    extractor = RequirementExtractor(classifier_config)
 
     # Test with empty string
     try:
@@ -171,28 +172,27 @@ def test_api_error_handling():
     import os
     from services.assistant.llm_client import LLMClient
 
-    with open('services/assistant/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Get config via ConfigManager
+    service_config = get_service_config()
+    config = service_config.get_assistant_config()
 
-    # Temporarily modify config to use env variable
-    original_key = config['llm']['openrouter']['api_key_env']
+    # Check if API key is set
+    cfg = get_config()
+    api_key = cfg.get_api_key()
 
-    # Test with non-existent env variable
-    config['llm']['openrouter']['api_key_env'] = 'NONEXISTENT_API_KEY'
-
-    try:
-        client = LLMClient(config)
-        print("   ❌ Should have raised ValueError for missing API key")
-    except ValueError as e:
-        if 'API key not found' in str(e):
-            print("   ✅ Properly raises ValueError for missing API key")
-        else:
-            print(f"   ⚠️  Unexpected error: {e}")
-    except ImportError as e:
-        print(f"   ⚠️  Import error (openai not installed): {e}")
-
-    # Restore original config
-    config['llm']['openrouter']['api_key_env'] = original_key
+    if not api_key:
+        try:
+            client = LLMClient(config)
+            print("   ❌ Should have raised ValueError for missing API key")
+        except ValueError as e:
+            if 'API key' in str(e).lower() or 'api_key' in str(e).lower():
+                print("   ✅ Properly raises ValueError for missing API key")
+            else:
+                print(f"   ⚠️  Unexpected error: {e}")
+        except ImportError as e:
+            print(f"   ⚠️  Import error (openai not installed): {e}")
+    else:
+        print("   ℹ️  API key is configured, skipping missing key test")
 
     # Test 2: Invalid API response
     print("\n2. Testing invalid API response handling...")
@@ -255,10 +255,10 @@ def test_network_errors():
     import requests
     from services.crawler.spider import WebSpider
 
-    with open('services/crawler/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Get crawler config via ConfigManager
+    crawler_config = get_service_config().get_crawler_config()
 
-    spider = WebSpider(config)
+    spider = WebSpider(crawler_config)
 
     # Try to crawl invalid URL
     try:

@@ -1,6 +1,6 @@
 """
 Centralized Configuration System
-All services get configuration from database via ConfigManager
+All services get configuration from MySQL database via ConfigManager
 YAML files are ONLY used as defaults on first run
 """
 
@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 from typing import Dict, Any, Optional
 import yaml
-import sqlite3
 from shared.config_manager import ConfigManager
 
 
@@ -96,6 +95,9 @@ class ServiceConfigLoader:
         # Load from ConfigManager (DB > YAML defaults)
         service_config = self.config_mgr.get_dict_config('crawler_config', service='crawler', default={})
 
+        # Get browser-specific configuration
+        browser_config = service_config.get('browser', {})
+        
         config = {
             'crawling': {
                 'max_depth': self.config_mgr.get('crawler.max_depth', 3),
@@ -108,7 +110,23 @@ class ServiceConfigLoader:
             },
             'keywords': self.config_mgr.get_list_config('keywords', []),
             'download_extensions': service_config.get('download_extensions', ['.pdf', '.doc', '.docx', '.xlsx']),
-            'exclude_patterns': service_config.get('exclude_patterns', ['/news/', '/media/', '/contact/', '/about/'])
+            'exclude_patterns': service_config.get('exclude_patterns', ['/news/', '/media/', '/contact/', '/about/']),
+            # Browser-specific configuration (single-threaded, no parallel processing)
+            'browser': {
+                'headless': browser_config.get('headless', True),
+                'browser_type': browser_config.get('browser_type', 'chromium'),
+                'page_load_wait': browser_config.get('page_load_wait', 2000),
+                'screenshot_on_error': browser_config.get('screenshot_on_error', False),
+                # Timeout settings for browser operations
+                'page_timeout_ms': browser_config.get('page_timeout_ms', 20000),
+                'dynamic_wait_ms': browser_config.get('dynamic_wait_ms', 1000),
+                'browser_launch_timeout_ms': browser_config.get('browser_launch_timeout_ms', 30000),
+                # User agent for browser mode
+                'user_agent': browser_config.get(
+                    'user_agent',
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+                ),
+            }
         }
 
         return config
@@ -124,6 +142,7 @@ class ServiceConfigLoader:
             'llm': llm_config,
             'visa_categories': self.config_mgr.get_list_config('visa_categories', []),
             'visa_type_keywords': self.config_mgr.get_dict_config('visa_type_keywords', service='classifier', default={}),
+            'patterns': self.config_mgr.get_dict_config('patterns', service='classifier', default={}),
             'extraction_schema': self.config_mgr.get_extraction_schema(),  # Configurable extraction schema
             'extraction_fields': service_config.get('extraction_fields', []),
             'batch_size': service_config.get('batch_size', 1),
@@ -176,7 +195,13 @@ class ServiceConfigLoader:
                 'top_k': 5,
                 'similarity_threshold': 0.7
             }),
-            'response_style': service_config.get('response_style', 'professional')
+            'context': service_config.get('context', {
+                'max_visas': 5,
+                'max_general_content': 5,
+                'max_history': 10
+            }),
+            'response_style': service_config.get('response_style', 'professional'),
+            'use_enhanced_retrieval': service_config.get('use_enhanced_retrieval', True)
         }
 
         return config

@@ -1,806 +1,436 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Instructions for Claude Code when working on this codebase.
 
-## 🎯 What This System Actually Is
+## What This System Is
 
-**This is an AI-Powered Immigration Consultant Assistant for Tourism/Travel Offices.**
-
-### Business Context
-
-This system serves **tourism offices and immigration consultancies** that help clients with visa applications and immigration processes. Instead of staff manually researching visa requirements for hours, this system:
-
-1. **Automatically harvests** immigration data from government websites (Australia, Canada, UK, UAE, Germany, etc.)
-2. **Structures and indexes** this data for fast retrieval
-3. **Feeds relevant context** to an LLM (Large Language Model) based on client questions
-4. **Generates intelligent, accurate answers** that sound like a human immigration consultant
-
-### Core Philosophy: Context Generation for LLM
-
-**Everything in this system exists to FEED THE LLM with relevant text context.**
+**Immigration Data Pool** - A data collection and exposure service.
 
 ```
-The Problem: LLM = Large Language Model
-           → Needs LANGUAGE (text/context) to generate answers
-           → But has no knowledge of current visa requirements
-
-The Solution: RAG (Retrieval-Augmented Generation)
-           → Crawler: Collects text from government sites
-           → Classifier: Structures the text
-           → Database: Stores the context
-           → Retriever: Finds relevant context for each question
-           → LLM: Reads context + generates answer
+COLLECT → STRUCTURE → EXPOSE
 ```
 
-**The crawler, classifier, embeddings, database** → These are NOT the product.
-**They are the CONTEXT GENERATION SYSTEM that fuels the LLM.**
+| Role | Description |
+|------|-------------|
+| **Collects** | Crawls government immigration websites, accepts document uploads, OCR |
+| **Structures** | Uses AI to extract visa requirements, categories, documents needed |
+| **Exposes** | Provides data via REST API for external systems to consume |
 
-### The Complete Data Flow
+**This is NOT an application.** It's a **data provider** for other systems.
+
+---
+
+## Architecture Overview
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│          TOURISM OFFICE DAILY OPERATIONS               │
-│                                                         │
-│  Client asks: "What work visas are available for me?"  │
-│                         ↓                               │
-│  System retrieves: Relevant visa requirements (CONTEXT)│
-│                         ↓                               │
-│  LLM reads: Context + client profile                   │
-│                         ↓                               │
-│  LLM generates: Personalized answer                    │
-│                         ↓                               │
-│  Staff delivers: Answer to client                      │
-│                                                         │
-│  Result: 5 minutes instead of 30+ minutes research     │
-└─────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                    IMMIGRATION DATA POOL                        │
+│                                                                 │
+│  INTERNAL SERVICES:           DATA API (external):              │
+│  ──────────────────           ────────────────────              │
+│  • Crawler                    GET  /data/visas                  │
+│  • Classifier                 GET  /data/countries              │
+│  • Storage                    GET  /data/requirements           │
+│                               GET  /data/changes                │
+│  ADMIN UI:                    POST /data/search                 │
+│  ─────────                    GET  /data/export                 │
+│  • Manage crawl jobs                                            │
+│  • View/edit data                                               │
+│  • Configure services                                           │
+│                                                                 │
+│  NO BUSINESS LOGIC - Pure data collection and exposure          │
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
+                                 │
+                                 │ REST API (authenticated)
+                                 ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                   EXTERNAL SYSTEMS (consumers)                  │
+│                                                                 │
+│  • Client Management System (cases, clients, eligibility)       │
+│  • Other applications that need immigration data                │
+│                                                                 │
+│  These systems:                                                 │
+│  • Pull data from Data Pool                                     │
+│  • Store locally in their own schema                            │
+│  • Do their own business logic (eligibility, roadmap, etc.)     │
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
+```
 
-MEANWHILE (Background - Weekly/Monthly):
-┌─────────────────────────────────────────────────────────┐
-│          CONTEXT GENERATION (Automated)                 │
-│                                                         │
-│  Browser Crawler → Visits government websites          │
-│                         ↓                               │
-│  Saves raw HTML → Database (crawled_pages table)       │
-│                         ↓                               │
-│  Classifier (LLM) → Extracts structured data           │
-│                         ↓                               │
-│  Saves structured → Database (visas + general_content) │
-│                         ↓                               │
-│  Embeddings → Enables semantic search (optional)       │
-│                         ↓                               │
-│  READY → Fresh context available for LLM queries       │
-└─────────────────────────────────────────────────────────┘
+---
+
+## What Data Pool Does vs Doesn't Do
+
+| Data Pool DOES | Data Pool DOES NOT |
+|----------------|-------------------|
+| Crawl websites | Manage clients |
+| Process uploaded documents | Handle cases |
+| OCR from PDFs/images | Eligibility checking |
+| Extract/structure visa data | Roadmap generation |
+| Store visas, requirements | Business logic |
+| Expose data via API | User authentication* |
+| Provide search/query | Payment processing |
+
+*Data Pool has API key auth for system-to-system communication, not user login.
+
+---
+
+## Project Structure
+
+```
+immigration-data-pool/
+├── app.py                    # Admin UI (Streamlit)
+├── requirements.txt          # Python dependencies
+├── .env                      # API keys
+│
+├── services/                 # Internal services
+│   ├── crawler/             # Web scraping
+│   │   ├── repository.py    # Database access
+│   │   ├── engine.py        # HTTP crawler
+│   │   ├── browser/         # Playwright automation
+│   │   ├── api.py           # Crawler REST endpoints
+│   │   └── run_service.py   # Standalone runner
+│   │
+│   ├── document_processor/  # Document upload & OCR
+│   │   ├── engine.py        # File processing
+│   │   ├── extractors.py    # Format handlers (PDF, Word, Excel, etc.)
+│   │   └── interface.py     # Service API
+│   │
+│   ├── classifier/          # AI data extraction
+│   │   ├── repository.py
+│   │   ├── engine.py
+│   │   └── interface.py
+│   │
+│   └── data_api/            # External data API
+│       ├── main.py          # FastAPI app
+│       ├── auth.py          # API key authentication
+│       └── endpoints/
+│           ├── visas.py     # Visa data endpoints
+│           ├── reference.py # Reference data endpoints
+│           └── sync.py      # Sync/export endpoints
+│
+├── shared/                   # Common utilities
+│   ├── database.py          # SQLite operations
+│   ├── models.py            # Data models
+│   └── config_manager.py    # Configuration
+│
+├── pages/                    # Admin UI pages
+│   ├── 1_Crawler.py         # Manage crawl jobs
+│   ├── 2_Classifier.py      # Run classification
+│   ├── 3_Database.py        # View/search data
+│   ├── 4_Embeddings.py      # Semantic embeddings
+│   ├── 5_Settings.py        # System settings
+│   └── 6_Config.py          # Global configuration
+│
+└── data/
+    └── (MySQL database: immigration_data_pool)
 ```
 
 ---
 
 ## Essential Commands
 
-### Setup & Running
-
 ```bash
-# Install dependencies (includes Playwright for browser automation)
+# Install dependencies
 pip install -r requirements.txt
 playwright install chromium
 
-# Create .env file with API key
+# Configure
 cp .env.example .env
-# Edit .env and add your OPENROUTER_API_KEY or OPENAI_API_KEY
+# Edit .env with:
+#   - DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD (MySQL)
+#   - OPENROUTER_API_KEY or OPENAI_API_KEY
 
-# Run web application
+# Create MySQL database
+mysql -u root -p -e "CREATE DATABASE immigration_data_pool CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+
+# Start crawler service (for browser-based crawling)
+start-crawler-service.bat    # Windows
+./start-crawler-service.sh   # Linux/Mac
+
+# Start admin UI
 streamlit run app.py
 
-# Run tests
-python -m pytest
-python -m pytest tests/test_crawler.py  # Single test file
+# Start Data API
+start-data-api.bat           # Windows
+./start-data-api.sh          # Linux/Mac
+# Or: uvicorn services.data_api.main:app --host 0.0.0.0 --port 8001
 ```
 
-### Development Workflow
+---
 
+## Data API Endpoints
+
+```python
+# QUERY DATA
+GET  /data/visas                      # All visas
+GET  /data/visas?country=AU           # Filter by country
+GET  /data/visas?category=work        # Filter by category
+GET  /data/visas?fields=id,name,fees  # Select fields
+GET  /data/visa/{id}                  # Single visa details
+GET  /data/visa/{id}/requirements     # Visa requirements
+
+# REFERENCE DATA
+GET  /data/countries                  # Available countries
+GET  /data/categories                 # Visa categories
+GET  /data/document-types             # Document types
+
+# SYNC
+GET  /data/changes?since=2024-01-01   # Delta sync (changes only)
+GET  /data/export                     # Full export (JSON)
+GET  /data/schema/{table}             # Table schema info
+
+# SEARCH
+POST /data/search
+{
+  "query": "skilled worker",
+  "filters": {"country": "AU"},
+  "fields": ["id", "name", "requirements"],
+  "limit": 20
+}
+
+# HEALTH
+GET  /health                          # Service status
+GET  /stats                           # Data counts
+
+# All endpoints require:
+Header: X-API-Key: your-api-key
+```
+
+---
+
+## Database (MySQL)
+
+### Configuration
 ```bash
-# CLI usage (legacy - UI preferred)
-python main.py crawl --countries australia --max-pages 10
-python main.py classify --all
-python main.py assist --query "question here"
-
-# Database inspection
-sqlite3 data/immigration.db
-
-# Add sample data (for testing when crawler is blocked)
-python add_sample_data.py
+# .env file
+DB_HOST=localhost
+DB_PORT=3306
+DB_NAME=immigration_data_pool
+DB_USER=root
+DB_PASSWORD=your_password
 ```
 
----
+### Schema
 
-## Architecture: Engine/Fuel Pattern
+```sql
+-- Core data tables (with versioning)
+visas (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    visa_type, country, category,
+    requirements JSON, fees JSON, processing_time,
+    documents_required JSON, source_urls JSON,
+    version, is_latest, created_at, updated_at
+)
 
-This system uses a strict 4-layer architecture called **"Engine/Fuel" pattern**. Think of it like a car:
+general_content (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    country, title, content_type,
+    summary, key_points JSON, content LONGTEXT,
+    source_url, version, is_latest
+)
 
-- **FUEL** = Data (from database)
-- **FUEL TRANSPORT** = Repository (delivers data)
-- **ENGINE** = Business logic (processes data)
-- **INTERFACE** = Controls (how you interact with engine)
+crawled_pages (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    url, country, title, content LONGTEXT,
+    metadata JSON, crawled_at, version, is_latest
+)
 
-**Every service follows this exact structure:**
+-- Reference tables
+countries (code PRIMARY KEY, name, active)
+categories (code PRIMARY KEY, name, description)
+document_types (code PRIMARY KEY, name, description)
 
-```
-services/<service>/
-├── repository.py      # Layer 2: FUEL TRANSPORT - Database access only
-├── engine.py          # Layer 3: ENGINE - Pure business logic, no DB imports
-├── browser_engine.py  # Layer 3: ALTERNATE ENGINE (for crawler only)
-├── interface.py       # Layer 4: INTERFACES - Service (interior) + Controller (exterior)
-└── config.yaml        # Configuration
-```
+-- API management
+api_keys (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    key_hash UNIQUE, name,
+    permissions JSON, rate_limit,
+    is_active, created_at, last_used
+)
 
-### Layer Responsibilities (CRITICAL)
+-- System
+settings (key PRIMARY KEY, value, type, category)
 
-**Layer 1: DATA (shared/)**
-- `shared/models.py` - Dataclass models (Visa, CrawledPage, GeneralContent, UserProfile)
-- `shared/database.py` - SQLite operations with versioning
-- Single source of truth: `data/immigration.db`
-
-**Layer 2: REPOSITORY (repository.py)**
-- Database CRUD operations only
-- Returns model objects (NOT dicts)
-- No business logic allowed
-- Example: `get_visas()`, `save_visa()`, `get_general_content()`
-
-**Layer 3: ENGINE (engine.py / browser_engine.py)**
-- Pure business logic
-- NEVER imports Database directly - uses repository
-- No UI knowledge
-- Can have multiple engines for same service (e.g., simple HTTP vs browser)
-- Example: `CrawlerEngine.crawl_country()`, `BrowserCrawlerEngine.crawl_country()`
-
-**Layer 4: INTERFACES (interface.py)**
-- **Service class (INTERIOR)**: Clean Python API for service-to-service calls
-- **Controller class (EXTERIOR)**: UI-friendly with callbacks (on_start, on_complete, on_error, on_progress)
-- Both use same engine + repository
-- Can switch between engines without changing interface
-
-### Data Flow Rules
-
-**Always flows DOWN:**
-```
-UI → Controller → Service → Engine → Repository → Database
-```
-
-**NEVER:**
-- Repository → Engine ❌
-- Engine → Interface ❌
-- Engine importing Database ❌
-
-### Service Pipeline (Context Generation)
-
-```
-Crawler → Classifier → Assistant
-(collect)  (extract)   (use context)
-```
-
-1. **Crawler**: Scrapes government websites → saves raw HTML to `crawled_pages` table
-   - **Simple mode**: Fast HTTP requests (may get blocked by bot detection)
-   - **Browser mode**: Playwright automation (bypasses 403 errors)
-
-2. **Classifier**: LLM extracts structured data from HTML → saves to `visas` + `general_content` tables
-   - Extracts visa programs (requirements, fees, processing time)
-   - Extracts general content (employment services, healthcare, benefits, education)
-
-3. **Matcher** (Optional): Scores visas against user profiles → eligibility checking
-
-4. **Assistant**: **THE PRODUCT** - Q&A using LLM + retrieved context
-   - Retrieves relevant visas + general content
-   - Formats as context for LLM
-   - LLM generates natural language answer
-   - Returns answer + sources to user
-
----
-
-## Context Generation System (What Makes This Work)
-
-### The Dual Crawler System
-
-**Problem**: Government websites (Australia, Canada, UK, Germany, UAE) block automated crawlers with 403 Forbidden errors.
-
-**Solution**: Two crawler engines in the same service:
-
-```python
-services/crawler/
-├── engine.py          # Simple HTTP crawler (fast, may be blocked)
-├── browser_engine.py  # Browser automation (slower, bypasses blocks)
-└── interface.py       # Switches between engines based on mode
-```
-
-**How it works:**
-```python
-# In interface.py
-class CrawlerService:
-    def __init__(self, mode='simple'):
-        if mode == 'browser':
-            # Use Playwright browser automation
-            self.engine_class = BrowserCrawlerEngine
-        else:
-            # Use simple HTTP requests
-            self.engine = CrawlerEngine(config, repo)
-```
-
-**In UI**: User selects "Simple" or "Browser" mode in Configuration tab.
-
-**Use cases:**
-- **Simple mode**: Test crawling, open websites, development
-- **Browser mode**: Production crawling of government sites
-
-### Data Models (What We Store)
-
-**For Context Generation:**
-- `CrawledPage`: Raw HTML + metadata (URL, title, country, depth, timestamp)
-- `Visa`: Structured visa data (type, requirements, fees, processing_time, documents)
-- `GeneralContent`: Non-visa immigration info (employment, healthcare, benefits, education)
-
-**For LLM Context:**
-- `Visa.to_dict()`: Serialized for LLM prompt
-- `GeneralContent.to_dict()`: Serialized for LLM prompt
-- Both include: title, country, key_points, summary, source_urls
-
-**For Client Profiling:**
-- `UserProfile`: Client details (nationality, age, education, work_experience)
-- Used by Matcher to score visa eligibility
-- Used by Assistant to personalize answers
-
-### Retrieval Strategy (How We Find Context)
-
-**Three retrieval methods:**
-
-1. **Keyword Matching** (Basic - Always works):
-   ```python
-   # In retriever.py
-   def _matches_query(self, visa, query):
-       # Check if query keywords appear in visa data
-       return any(keyword in visa.visa_type.lower()
-                  for keyword in query_words)
-   ```
-
-2. **Enhanced Retrieval** (Better - Requires numpy):
-   ```python
-   # Uses hybrid search:
-   # - Keyword matching + semantic similarity
-   # - Ranks results by relevance score
-   ```
-
-3. **Semantic Search** (Best - Requires embeddings):
-   ```python
-   # Uses sentence-transformers
-   # - Understands meaning, not just keywords
-   # - "work visa" matches "employment permit"
-   ```
-
-**Formatted Context for LLM:**
-```
-=== VISA PROGRAMS ===
-Visa 1: Skilled Worker Visa (Canada)
-Category: Work
-Requirements: Age 18-45, Bachelor degree, 2+ years experience...
-
-=== GENERAL INFORMATION ===
-Content 1: Employment Services for New Immigrants (Canada)
-Summary: Free job search assistance, resume workshops...
-Key Points:
-- Free employment counseling
-- Resume and interview prep
-```
-
----
-
-## Building New Features
-
-### Step-by-Step (follow exactly)
-
-1. **Define Model** (`shared/models.py`):
-```python
-@dataclass
-class MyModel:
-    field1: str
-    field2: int
-
-    @classmethod
-    def from_db_row(cls, row: dict) -> 'MyModel':
-        return cls(field1=row['field1'], field2=row['field2'])
-
-    def to_dict(self) -> dict:
-        return {'field1': self.field1, 'field2': self.field2}
-```
-
-2. **Update Database** (`shared/database.py`):
-```python
-def get_my_data(self) -> List[MyModel]:
-    # Always return model objects using from_db_row
-```
-
-3. **Create Repository** (`services/myservice/repository.py`):
-```python
-class MyServiceRepository:
-    def __init__(self):
-        self.db = Database()
-
-    def get_data(self) -> List[MyModel]:
-        return self.db.get_my_data()  # Returns models, not dicts
-```
-
-4. **Create Engine** (`services/myservice/engine.py`):
-```python
-class MyServiceEngine:
-    def __init__(self, config: dict, repository: MyServiceRepository):
-        self.config = config
-        self.repo = repository  # NO Database import!
-        self.logger = setup_logger('myservice_engine')
-
-    def process(self):
-        data = self.repo.get_data()  # Get via repository
-        # ... business logic ...
-        self.repo.save_result(result)  # Save via repository
-```
-
-5. **Create Interfaces** (`services/myservice/interface.py`):
-```python
-class MyService:  # INTERIOR
-    def __init__(self):
-        self.repo = MyServiceRepository()
-        self.engine = MyServiceEngine(config, self.repo)
-
-    def process(self):
-        return self.engine.process()
-
-class MyServiceController:  # EXTERIOR
-    def __init__(self):
-        self.service = MyService()
-
-    def process_with_progress(self, on_complete=None):
-        result = self.service.process()
-        if on_complete:
-            on_complete(result)
-        return result
-```
-
-6. **Create UI Page** (`pages/X_MyService.py`):
-```python
-from services.myservice.interface import MyServiceController
-
-controller = MyServiceController()
-controller.process_with_progress(
-    on_complete=lambda r: st.success(f"Done: {r}")
+-- Embeddings
+embeddings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    visa_id FK, embedding LONGBLOB, model_name
 )
 ```
 
-### Adding Multiple Engines (Like Browser Crawler)
+---
 
-If you need alternate logic for same service:
+## Service Architecture (Engine/Fuel Pattern)
 
-```python
-# Create alternate engine
-services/myservice/alternate_engine.py
-
-# Update interface to switch engines
-class MyService:
-    def __init__(self, mode='default'):
-        self.repo = MyServiceRepository()
-
-        if mode == 'alternate':
-            self.engine = AlternateEngine(config, self.repo)
-        else:
-            self.engine = MyServiceEngine(config, self.repo)
+```
+┌─────────────────────────────────────────────┐
+│  CONTROLLER (interface.py)                  │  ← Admin UI facing
+├─────────────────────────────────────────────┤
+│  SERVICE (interface.py)                     │  ← Clean Python API
+├─────────────────────────────────────────────┤
+│  ENGINE (engine.py)                         │  ← Processing logic
+├─────────────────────────────────────────────┤
+│  REPOSITORY (repository.py)                 │  ← Database access
+├─────────────────────────────────────────────┤
+│  DATABASE (shared/database.py)              │  ← SQLite operations
+└─────────────────────────────────────────────┘
 ```
 
-**Use cases:**
-- Different data sources (HTTP vs API vs Browser)
-- Different algorithms (fast vs accurate)
-- Different providers (OpenAI vs OpenRouter)
+### Layer Rules
+
+| Layer | Does | Does NOT |
+|-------|------|----------|
+| Repository | CRUD, return Models | Business logic |
+| Engine | Processing logic | Import Database directly |
+| Service | Clean API | UI concerns |
+| Controller | Callbacks, progress | Direct DB access |
 
 ---
 
-## Critical Patterns
+## Configuration
 
-### Database Access Pattern
-```python
-# In Repository only:
-def get_items(self) -> List[Item]:
-    return self.db.get_items()  # Use Database methods
+**Priority (highest to lowest):**
+1. Runtime parameters
+2. Database settings (`settings` table)
+3. Environment variables (`.env`)
 
-# In Engine - NEVER:
-from shared.database import Database  # ❌ WRONG
-# Instead:
-items = self.repo.get_items()  # ✅ CORRECT
-```
-
-### Model Usage Pattern
-```python
-# Always use models, not dicts:
-visas = db.get_visas()  # Returns List[Visa]
-for visa in visas:
-    print(visa.country)  # Typed access
-    print(visa.age_range)  # Property from model
-
-# Legacy method (avoid):
-visas_raw = db.get_latest_visas()  # Returns List[Dict]
-```
-
-### Context Formatting Pattern (For LLM)
-```python
-# In retriever.py
-def format_context_for_llm(self, visas: List[Dict], general: List[Dict]) -> str:
-    """Format BOTH visa and general content for LLM"""
-
-    # Separate sections
-    context = "=== VISA PROGRAMS ===\n"
-    for visa in visas:
-        context += self._format_visa(visa)
-
-    context += "\n=== GENERAL INFORMATION ===\n"
-    for content in general:
-        context += self._format_general_content(content)
-
-    return context
-```
-
-### Controller Callbacks Pattern
-```python
-def process_with_progress(
-    self,
-    items: List,
-    on_start: Optional[Callable] = None,
-    on_progress: Optional[Callable] = None,  # (current, total, item_name)
-    on_complete: Optional[Callable] = None,  # (result)
-    on_error: Optional[Callable] = None      # (error_message)
-) -> Dict:
-    if on_start:
-        on_start()
-
-    for i, item in enumerate(items, 1):
-        result = self.service.process(item)
-        if on_progress:
-            on_progress(i, len(items), item.name)
-
-    if on_complete:
-        on_complete(result)
-    return result
-```
-
----
-
-## Configuration Hierarchy
-
-Priority (highest to lowest):
-1. Runtime parameters (function arguments)
-2. Service configs (`services/*/config.yaml`)
-3. Database settings (`settings` table)
-4. Environment variables (`.env` file)
-
-### Key Configuration Files
-
-**`.env`** (Required - Not in git):
 ```bash
-# LLM API Keys
-OPENROUTER_API_KEY=sk-or-v1-...
-OPENAI_API_KEY=sk-...
-
-# LLM Configuration
-LLM_PROVIDER=openrouter
-OPENROUTER_MODEL=google/gemini-2.0-flash-001:free
-```
-
-**`services/crawler/config.yaml`**:
-```yaml
-# Crawler mode selection
-mode: "simple"  # or "browser"
-
-# Browser settings (for mode="browser")
-browser:
-  headless: true
-  browser_type: "chromium"
+# Required in .env
+OPENROUTER_API_KEY=your_key_here
+# or
+OPENAI_API_KEY=your_key_here
 ```
 
 ---
 
-## Database Schema
+## Internal Services
 
-Key tables (all with versioning):
+### Crawler Service
+- **Purpose**: Collect raw HTML from immigration websites
+- **Modes**: Simple HTTP (fast) or Browser/Playwright (bypasses blocks)
+- **Output**: Raw content → `crawled_pages` table
 
-- `crawled_pages` - Raw scraped HTML content
-- `visas` - Structured visa programs data
-- `general_content` - Non-visa immigration content (NEW in Phase 4)
-- `clients` - User profiles for personalization
-- `eligibility_checks` - Audit trail for matcher
-- `embeddings` - Semantic search vectors (optional)
-- `settings` - Configuration storage
+### Classifier Service
+- **Purpose**: Extract structured data from raw content
+- **Uses**: LLM to identify visa types, requirements, fees
+- **Output**: Structured data → `visas` and `general_content` tables
 
-All versioned tables have: `version`, `is_latest` (only query `is_latest=1`)
-
----
-
-## LLM Integration (The Core Product)
-
-### How Context Feeds the LLM
-
-**1. User asks question:**
-```
-"What work visas are available for Canada?"
-```
-
-**2. Retriever finds context:**
-```python
-# In assistant/retriever.py
-visas = self.retrieve_relevant_visas(query)
-general = self.retrieve_relevant_general_content(query)
-context = self.format_context_for_llm(visas, general)
-```
-
-**3. LLM receives prompt:**
-```
-System: You are an immigration consultant...
-
-Context Information:
-=== VISA PROGRAMS ===
-Visa 1: Skilled Worker Visa (Canada)...
-
-=== GENERAL INFORMATION ===
-Content 1: Employment Services for New Immigrants...
-
-User Question: What work visas are available for Canada?
-```
-
-**4. LLM generates answer:**
-```
-Based on the information provided, Canada offers several work visa
-options:
-
-1. **Skilled Worker Visa (Express Entry)**
-   - Requirements: Age 18-45, Bachelor degree...
-   - Fees: $850 application + $500 processing
-   - Processing: 6-12 months
-
-Additionally, new immigrants can access free employment services...
-```
-
-**5. System returns answer + sources:**
-```json
-{
-  "answer": "Based on the information...",
-  "sources": [
-    {
-      "type": "visa",
-      "title": "Skilled Worker Visa",
-      "country": "Canada",
-      "url": "https://..."
-    },
-    {
-      "type": "general",
-      "title": "Employment Services",
-      "country": "Canada",
-      "url": "https://..."
-    }
-  ]
-}
-```
-
-### LLM Client Setup
-
-- **ConfigManager** auto-loads API keys from `.env` → Database → YAML
-- **LLMClient** (`services/assistant/llm_client.py`) handles all LLM calls
-- Supports OpenRouter (free models) and OpenAI
-- Classifier and Assistant use LLM; Crawler and Matcher do not
-
-**Free models (OpenRouter):**
-- `google/gemini-2.0-flash-001:free` - Fast, good quality
-- `meta-llama/llama-3.2-3b-instruct:free` - Lightweight
+### Data API Service (To Build)
+- **Purpose**: Expose data to external systems
+- **Auth**: API key based
+- **Features**: Query, filter, search, export, delta sync
 
 ---
 
-## Common Mistakes to Avoid
+## What External Systems Do
 
-1. **❌ Engine importing Database**
-   ```python
-   # In engine.py - WRONG:
-   from shared.database import Database
-   ```
-   Use repository instead.
+The Client System (or any consumer) is responsible for:
 
-2. **❌ Repository with business logic**
-   ```python
-   # In repository.py - WRONG:
-   def get_matching_visas(self, user_age):
-       visas = self.db.get_visas()
-       return [v for v in visas if v.age_min <= user_age]  # Logic here!
-   ```
-   Keep repository to pure data access. Logic goes in engine.
+```
+1. PULL DATA
+   Client calls: GET /data/visas
+   Stores in OWN database (own schema)
 
-3. **❌ Service methods with callbacks**
-   ```python
-   # In Service class - WRONG:
-   def process(self, on_progress=None):  # Callbacks in Service
-   ```
-   Callbacks belong in Controller only. Service should be simple.
+2. PROCESS LOCALLY
+   • Eligibility checking (using local visa data)
+   • Roadmap generation
+   • Case validation
+   • Recommendations
 
-4. **❌ Returning dicts instead of models**
-   ```python
-   # In repository.py - WRONG:
-   def get_visas(self) -> List[dict]:
-       return [dict(row) for row in rows]
-   ```
-   Always return model objects: `return [Visa.from_db_row(r) for r in rows]`
+3. PERIODIC SYNC
+   Client calls: GET /data/changes?since=last_sync
+   Updates local copy
 
-5. **❌ Not providing BOTH visas and general content to LLM**
-   ```python
-   # WRONG - Only visas:
-   context = format_context(visas)
-
-   # CORRECT - Both types:
-   context = format_context(visas, general_content)
-   ```
-
-6. **❌ Forgetting this is a CONTEXT GENERATION system**
-   - Don't optimize for crawler speed alone - optimize for context quality
-   - Don't just extract visa requirements - extract ALL relevant text
-   - Don't limit to visas - include employment, healthcare, benefits
-   - Don't forget: More context = Better LLM answers
-
----
-
-## Key Files Reference
-
-All detailed documentation is now in `docs/claude-references/`:
-
-- `docs/claude-references/SYSTEM_DEVELOPMENT_GUIDE.md` - Complete feature building guide
-- `docs/claude-references/SYSTEM_MAP.md` - Visual architecture diagrams
-- `docs/claude-references/QUICK_REFERENCE.md` - Common code patterns
-- `docs/claude-references/SERVICE_ARCHITECTURE.md` - Deep dive on Engine/Fuel pattern
-- `docs/claude-references/ARCHITECTURE.md` - Overall system architecture
-- `docs/claude-references/STRUCTURE.md` - Project structure overview
-- `docs/claude-references/QUICK_START.md` - Getting started guide
-- `docs/claude-references/CONFIG_GUIDE.md` - Configuration system guide
-- `docs/claude-references/CONFIGURATION_LIFECYCLE.md` - Config lifecycle details
-- `docs/claude-references/DOCUMENTATION_INDEX.md` - Complete documentation index
-- `docs/claude-references/BUILD_SUMMARY.md` - Build and deployment summary
-- `docs/claude-references/REFACTORING_COMPLETE.md` - Refactoring history
-- `docs/claude-references/SYSTEM.md` - System overview
-- `legacy/` - Old code (DO NOT USE - reference only)
-
----
-
-## Testing Pattern
-
-```python
-# Test Repository (with real DB):
-def test_repository():
-    repo = MyRepository()
-    result = repo.get_data()
-    assert len(result) > 0
-
-# Test Engine (with mock repo):
-class MockRepo:
-    def get_data(self):
-        return [MyModel("test", 42)]
-
-def test_engine():
-    engine = MyEngine(config, MockRepo())
-    result = engine.process()
-    assert result['status'] == 'success'
-
-# Test LLM Context Generation:
-def test_context_retrieval():
-    retriever = ContextRetriever(config)
-    visas, general = retriever.retrieve_all_context("work visa Canada")
-    assert len(visas) > 0 or len(general) > 0
-
-    # Verify context formatting
-    context = retriever.format_context_for_llm(visas, general)
-    assert "=== VISA PROGRAMS ===" in context
-    assert "=== GENERAL INFORMATION ===" in context
+Data Pool doesn't know or care what consumers do with the data.
 ```
 
 ---
 
-## UI Development
+## Building the Data API
 
-- All pages in `pages/` auto-discovered by Streamlit
-- Always use **Controller** (not Service) in UI
-- Use callbacks for progress: `on_start`, `on_progress`, `on_complete`, `on_error`
-- See `pages/1_🕷️_Crawler.py` and `services/crawler/components/run_tab.py` for complete example
+### Phase 1: Core Endpoints
+```
+services/data_api/
+├── __init__.py
+├── main.py           # FastAPI app
+├── auth.py           # API key middleware
+├── endpoints/
+│   ├── visas.py      # /data/visas endpoints
+│   ├── reference.py  # /data/countries, categories
+│   └── sync.py       # /data/changes, export
+└── queries.py        # Query builders
+```
 
-**Key UI Pages:**
-- Page 1 - Crawler: Collects context (choose Simple or Browser mode)
-- Page 2 - Classifier: Structures context (extracts visas + general content)
-- Page 3 - Matcher: Scores visa eligibility (optional)
-- **Page 4 - Assistant: THE PRODUCT** - Q&A interface for tourism office
-- Page 5 - Settings: Configure LLM API keys
-- Page 6 - Database: View stored context
-
----
-
-## When Modifying Existing Services
-
-1. **Never break the layer pattern** - if it's in engine.py, it stays pure logic
-2. **Keep repository simple** - only data access, no algorithms
-3. **Use existing patterns** - look at crawler/ for reference (especially dual engines)
-4. **Update all 3 files** - repository, engine, interface when adding features
-5. **Maintain backward compatibility** - old code may still use Service directly
-6. **Remember the goal** - Every change should improve context quality for LLM
+### Phase 2: Advanced Features
+- Field selection (`?fields=id,name,fees`)
+- Full-text search
+- Webhooks for push updates
+- Rate limiting
 
 ---
 
-## Development Phases (Completed)
+## Admin UI Purpose
 
-### ✅ Phase 1: Database & Models for General Content
-- Added `GeneralContent` model
-- Added `general_content` table with versioning
-- Stores: employment, healthcare, benefits, education info
+The Streamlit UI is for **administrators** to:
 
-### ✅ Phase 2: Dual Extraction (Visa + General)
-- Updated Classifier to extract BOTH types
-- Uses same LLM, same extraction pipeline
-- Filters visa vs general content based on categories
+- Trigger and monitor crawl jobs
+- Run classification
+- Browse and verify data quality
+- Manage API keys
+- View system stats
 
-### ✅ Phase 3: UI for General Content Viewing
-- Added tabs to view general content
-- Search, filter, export capabilities
-
-### ✅ Phase 4: Assistant Integration with General Content
-- Retriever gets BOTH visas and general content
-- LLM receives comprehensive context
-- Sources show type: "🎫 Visa" or "📄 Guide"
-
-### ✅ Phase 5: Browser Crawler Engine
-- Added `BrowserCrawlerEngine` using Playwright
-- Bypasses bot detection (403 errors)
-- UI lets user choose crawler mode
-- Preserves existing simple HTTP crawler
+**Not for end users.** End users interact with the Client System.
 
 ---
 
-## Production Deployment Checklist
+## Testing
 
-For tourism office deployment:
+```bash
+# Run all tests
+python -m pytest tests/
 
-1. **Data Collection** (One-time, then monthly):
-   - [ ] Run Browser Crawler for all countries
-   - [ ] Run Classifier to extract visas + general content
-   - [ ] Verify data quality in Database page
-
-2. **LLM Configuration**:
-   - [ ] Add API key to `.env` file
-   - [ ] Test with sample questions
-   - [ ] Optimize retrieval settings (max_visas, max_general_content)
-
-3. **Staff Training**:
-   - [ ] Show how to use Assistant page
-   - [ ] Explain source verification
-   - [ ] Demonstrate profile-based personalization
-
-4. **Maintenance Schedule**:
-   - [ ] Re-crawl monthly (government sites update)
-   - [ ] Monitor LLM API usage/costs
-   - [ ] Review and improve extraction schema
+# Test specific service
+python -m pytest tests/test_crawler.py
+```
 
 ---
 
-## Documentation Expectations
+## Key Files
 
-- Module docstrings: Purpose + "This is context generation for LLM" when applicable
-- Class docstrings: Responsibilities + "Does NOT" section
-- Public methods: Args, Returns, brief description
-- Use type hints always: `def method(param: str) -> Dict:`
-- Comment WHY not just WHAT: `# Bypass SSL for testing environments` not `# Set ignore_https_errors`
+| File | Purpose |
+|------|---------|
+| `services/crawler/api.py` | Crawler REST API (reference for Data API) |
+| `shared/database.py` | All database operations |
+| `shared/models.py` | Data models (Visa, CrawledPage, etc.) |
+| `docs/CRAWLER_SERVICE.md` | Crawler API documentation |
 
 ---
 
-## Remember
+## What's NOT in This System
 
-**This is NOT a web scraping project.**
-**This is NOT a visa database project.**
-**This IS a CONTEXT GENERATION SYSTEM for an LLM-powered immigration assistant.**
+- Client/user management (→ Client System)
+- Case management (→ Client System)
+- Eligibility logic (→ Client System)
+- Roadmap/checklist generation (→ Client System)
+- End-user authentication (→ Client System)
+- Business rules (→ Client System)
 
-Every component exists to make the LLM smarter and more helpful for tourism office staff serving their clients.
+---
 
-**The crawler** → Gathers text context
-**The classifier** → Structures text context
-**The database** → Stores text context
-**The retriever** → Finds relevant context
-**The LLM** → Reads context and generates natural language answers
-**The Assistant UI** → **This is what the tourism office uses every day**
+## Summary
+
+**Immigration Data Pool = COLLECT + STRUCTURE + EXPOSE**
+
+```
+Government Sites  ──→  Crawler  ──→  Raw Data
+                                        │
+                                        ▼
+                                   Classifier  ──→  Structured Data
+                                                          │
+                                                          ▼
+                                                     Data API  ──→  External Systems
+```
+
+This system is a **data provider**. It has no opinions about how the data is used. It just makes immigration data available, structured, and queryable.

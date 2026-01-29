@@ -146,9 +146,10 @@ class RequirementExtractor:
         """Extract all requirements from a page"""
         text = page_data['content_text']
         title = page_data.get('title', '')
+        url = page_data.get('url', 'unknown://extraction')
 
         return {
-            'url': page_data['url'],
+            'url': url,
             'country': page_data['country'],
             'title': title,
             'category': self.identify_visa_category(text + ' ' + title),
@@ -158,6 +159,6 @@ class RequirementExtractor:
             'language': self.extract_language_requirement(text),
             'fees': self.extract_fees(text),
             'processing_time': self.extract_processing_time(text),
-            'source_url': page_data['url'],
+            'source_url': url,
             'raw_content': text[:2000]  # Keep snippet for reference
         }

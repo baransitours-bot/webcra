@@ -107,13 +107,15 @@ class ClassifierController:
     def classify_with_progress(
         self,
         country: Optional[str] = None,
+        session_id: Optional[str] = None, # NEW: Filter by crawl session
         skip_classified: bool = True,
         on_start: Optional[Callable] = None,
         on_page: Optional[Callable] = None,
         on_visa_found: Optional[Callable] = None,
         on_general_found: Optional[Callable] = None,
         on_complete: Optional[Callable] = None,
-        on_error: Optional[Callable] = None
+        on_error: Optional[Callable] = None,
+        create_bucket: bool = True
     ) -> Dict:
         """
         Classify with progress callbacks for UI using dual extraction.
@@ -121,6 +123,7 @@ class ClassifierController:
 
         Args:
             country: Optional country to classify
+            session_id: Optional filter for a specific crawl session
             skip_classified: If True, skip pages that already have visas (default: True)
             on_start: Called when starting (total_pages)
             on_page: Called after each page (page_num, total, page_title)
@@ -128,25 +131,71 @@ class ClassifierController:
             on_general_found: Called when general content extracted (content_dict)
             on_complete: Called when complete (results)
             on_error: Called on error (error_message)
+            create_bucket: If True, create a classification bucket for tracking (default: True)
 
         Returns:
             Classification results with visas_extracted and general_content_extracted
         """
         try:
-            # Get pages (skip already classified if requested)
-            self.logger.info(f"Getting pages with country={country}, only_unclassified={skip_classified}")
-            pages = self.service.repo.get_pages(country, only_unclassified=skip_classified)
+            # Get pages (filter by session if provided, skip already classified if requested)
+            self.logger.info(f"Getting pages with country={country}, session_id={session_id}, only_unclassified={skip_classified}")
+            
+            if session_id:
+                # Get pages for a specific session
+                pages = self.service.repo.get_pages_by_session(session_id)
+                # If country filter also provided, apply it manually or through repository if supported
+                if country:
+                    pages = [p for p in pages if p.country.lower() == country.lower()]
+                # If skipping classified, filter them out
+                if skip_classified:
+                    # This is slightly inefficient but works without adding more DB methods
+                    # In a real system, we'd add get_unclassified_pages_by_session
+                    visited_urls = set()
+                    visas = self.service.repo.get_visas(country)
+                    for v in visas:
+                        if v.source_urls:
+                            visited_urls.update(v.source_urls)
+                    pages = [p for p in pages if p.url not in visited_urls]
+            else:
+                pages = self.service.repo.get_pages(country, only_unclassified=skip_classified)
+                
             self.logger.info(f"Found {len(pages)} pages")
 
             if not pages:
                 if on_error:
-                    on_error(f"No pages found to classify (country={country}, skip_classified={skip_classified})")
+                    msg = f"No pages found to classify"
+                    if session_id: msg += f" for session {session_id}"
+                    if country: msg += f" in country {country}"
+                    on_error(msg)
                 return {
                     'pages_processed': 0,
                     'visas_extracted': 0,
                     'general_content_extracted': 0,
-                    'errors': 0
+                    'errors': 0,
+                    'bucket_id': None
                 }
+
+            # Create bucket for tracking this classification run
+            bucket_id = None
+            if create_bucket:
+                from datetime import datetime
+                bucket_name = f"legacy_dual_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                try:
+                    bucket_id = self.service.repo.create_bucket(
+                        bucket_name=bucket_name,
+                        classification_type='legacy_dual',
+                        description=f"Legacy dual extraction: {len(pages)} pages" + 
+                                   (f", session={session_id}" if session_id else "") +
+                                   (f", country={country}" if country else ""),
+                        config={
+                            'skip_classified': skip_classified,
+                            'country': country,
+                            'session_id': session_id
+                        }
+                    )
+                    self.logger.info(f"Created classification bucket: {bucket_id}")
+                except Exception as e:
+                    self.logger.warning(f"Could not create bucket: {e}")
 
             # Notify start
             if on_start:
@@ -167,18 +216,30 @@ class ClassifierController:
                     visa, general_content = self.service.engine.extract_from_page(page)
 
                     if visa:
-                        # Save visa
+                        # Save visa (legacy)
                         self.service.repo.save_visa(visa)
                         visas_extracted += 1
+
+                        # Also save to flexible system for unified tracking
+                        try:
+                            self.service.repo.save_visa_as_classified(visa, source_page_id=getattr(page, 'id', None))
+                        except Exception as e:
+                            self.logger.debug(f"Could not save visa to classified_data: {e}")
 
                         # Notify
                         if on_visa_found:
                             on_visa_found(visa.to_dict())
 
                     if general_content:
-                        # Save general content
+                        # Save general content (legacy)
                         self.service.repo.save_general_content(general_content)
                         general_content_extracted += 1
+
+                        # Also save to flexible system for unified tracking
+                        try:
+                            self.service.repo.save_general_content_as_classified(general_content, source_page_id=getattr(page, 'id', None))
+                        except Exception as e:
+                            self.logger.debug(f"Could not save general content to classified_data: {e}")
 
                         # Notify
                         if on_general_found:
@@ -190,12 +251,26 @@ class ClassifierController:
                     if on_error:
                         on_error(str(e))
 
+            # Update bucket with final stats
+            if bucket_id:
+                try:
+                    self.service.repo.update_bucket(
+                        bucket_id=bucket_id,
+                        status='completed',
+                        pages_processed=len(pages),
+                        items_extracted=visas_extracted + general_content_extracted,
+                        errors=errors
+                    )
+                except Exception as e:
+                    self.logger.warning(f"Could not update bucket: {e}")
+
             # Results
             results = {
                 'pages_processed': len(pages),
                 'visas_extracted': visas_extracted,
                 'general_content_extracted': general_content_extracted,
-                'errors': errors
+                'errors': errors,
+                'bucket_id': bucket_id
             }
 
             # Notify complete

@@ -1,3 +1,20 @@
+# =============================================================================
+# CRAWLER SERVICE CONFIGURATION - BOOTSTRAP ONLY
+# =============================================================================
+# This file contains DEFAULT VALUES used to populate the database on first run.
+# After bootstrap, the DATABASE is the source of truth for all editable settings.
+#
+# CONFIGURATION PRIORITY:
+#   1. .env file (HIGHEST) - CRAWLER_DELAY=3.0, etc.
+#   2. Database (RUNTIME) - Settings from Crawler > Settings tab
+#   3. This YAML file (LOWEST) - Bootstrap defaults only
+#
+# To modify crawler settings:
+#   - Go to Crawler page > Settings tab
+#   - Changes are saved to the database
+#   - This file is NOT re-read after initial bootstrap
+# =============================================================================
+
 # Crawler Configuration
 
 # Crawler mode: "simple" (HTTP requests) or "browser" (Playwright automation)
@@ -11,37 +28,142 @@ crawling:
   timeout: 30
 
   # Respect robots.txt
-  robots_txt: true
+  robots_txt: false
 
   # User agent
   user_agent: "Mozilla/5.0 (compatible; ImmigrationBot/1.0; Research Purpose)"
 
 # Browser automation settings (used when mode="browser")
+# IMPORTANT: Browser mode uses single-threaded sequential processing only.
+# Playwright's sync API is NOT thread-safe and cannot be used with ThreadPoolExecutor.
 browser:
   # Run browser in headless mode (no visible window)
   headless: true
 
   # Browser type: chromium, firefox, or webkit
-  browser_type: "chromium"
+  # Firefox is recommended for sites with strong bot detection (like Australia)
+  browser_type: "firefox"
 
-  # Wait for content to load (milliseconds)
+  # Wait for dynamic content to load (milliseconds)
   page_load_wait: 2000
+  
+  # Timeout settings for browser operations (milliseconds)
+  page_timeout_ms: 20000        # Timeout for page navigation
+  dynamic_wait_ms: 1000         # Wait time for dynamic content
+  browser_launch_timeout_ms: 30000  # Timeout for browser launch
+  
+  # Retry configuration for failed page loads
+  max_retries: 3                # Maximum retry attempts for failed pages
+  retry_base_delay_ms: 1000     # Base delay for exponential backoff (1 second)
+  retry_max_delay_ms: 30000     # Maximum delay between retries (30 seconds)
+  
+  # Performance optimization settings
+  block_resources: true         # Block images, fonts, media for faster loading
+  block_stylesheets: true       # Also block CSS stylesheets
+  smart_wait_enabled: true      # Use smart waiting strategy for dynamic content
+  
+  # User agent for browser mode (more realistic to avoid bot detection)
+  # Use Firefox user agent when browser_type is firefox
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0"
 
   # Take screenshots on error (for debugging)
   screenshot_on_error: false
 
+  # Anti-bot bypass / Stealth settings
+  # Enable stealth mode to add realistic headers and browser fingerprint masking
+  stealth_mode: true
+
+  # When true, disables resource blocking (images, fonts, etc.) to avoid bot detection
+  # Some sites detect bots by checking if resources are blocked
+  # Recommended: true for sites with strong bot detection
+  disable_resource_blocking_for_stealth: true
+
+  # Extra wait time in ms when a bot challenge (Cloudflare, CAPTCHA) is detected
+  extended_wait_for_challenges: 5000
+
+  # Proxy configuration for bypassing geo-blocks and bot detection
+  # Get proxies from: brightdata.com, smartproxy.com, oxylabs.com, webshare.io
+  proxy:
+    enabled: false
+    # Proxy server URL (required if enabled)
+    # Formats:
+    #   - http://proxy.example.com:8080
+    #   - http://user:pass@proxy.example.com:8080
+    #   - socks5://proxy.example.com:1080
+    server: ""
+    # Optional: separate username/password (if not in URL)
+    username: ""
+    password: ""
+
 # Keywords to filter relevant pages
+# See docs/CRAWLER_KEYWORDS.md for full reference
 keywords:
+  # Core terms (CRITICAL)
   - "visa"
   - "immigration"
   - "permit"
   - "residence"
+  - "citizenship"
+  - "naturalization"
+  - "application"
   - "eligibility"
   - "requirements"
-  - "application"
-  - "skilled"
+  - "migration"
+
+  # Work visas (HIGH PRIORITY)
+  - "work"
   - "worker"
+  - "employment"
+  - "skilled"
+  - "employer"
+  - "business"
+  - "entrepreneur"
+  - "investor"
+  - "sponsored"
+  - "working holiday"
+
+  # Study visas (HIGH PRIORITY)
   - "student"
+  - "study"
+  - "education"
+  - "graduate"
+  - "academic"
+
+  # Family visas (HIGH PRIORITY)
+  - "family"
+  - "spouse"
+  - "partner"
+  - "dependent"
+  - "parent"
+
+  # Visit/Tourist (MEDIUM PRIORITY)
+  - "tourist"
+  - "visitor"
+  - "visit"
+  - "holiday"
+
+  # Status types (MEDIUM PRIORITY)
+  - "permanent"
+  - "temporary"
+  - "green card"
+  - "settlement"
+
+  # Process terms (MEDIUM PRIORITY)
+  - "criteria"
+  - "qualify"
+  - "processing"
+  - "approval"
+  - "extend"
+  - "renew"
+  - "apply"
+  - "pathway"
+
+  # Financial & Documents (USEFUL)
+  - "fee"
+  - "cost"
+  - "passport"
+  - "sponsor"
+  - "documents"
 
 # File types to download
 download_extensions:

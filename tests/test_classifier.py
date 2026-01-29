@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.abspath('.'))
 from services.classifier.extractor import RequirementExtractor
 from services.classifier.structurer import VisaStructurer
 from shared.database import DataStore
-import yaml
+from shared.service_config import get_service_config
 
 def create_sample_data():
     """Create sample raw pages for testing"""
@@ -125,9 +125,9 @@ def test_extractor():
     print("\nTesting Requirement Extractor...")
     print("=" * 60)
 
-    # Load config
-    with open('services/classifier/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Load config via ConfigManager
+    service_config = get_service_config()
+    config = service_config.get_classifier_config()
 
     extractor = RequirementExtractor(config)
 
@@ -253,9 +253,9 @@ def test_full_pipeline():
     print("\nTesting Full Classification Pipeline...")
     print("=" * 60)
 
-    # Load config
-    with open('services/classifier/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Load config via ConfigManager
+    service_config = get_service_config()
+    config = service_config.get_classifier_config()
 
     # Initialize components
     data_store = DataStore()

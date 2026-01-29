@@ -22,15 +22,23 @@ wheels/
 
 # Virtual Environment
 venv/
+venv_linux/
 env/
 ENV/
 
 # IDE
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
+
+# Testing
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
 
 # Logs
 logs/
@@ -40,10 +48,18 @@ logs/
 data/raw/*
 data/processed/*
 data/database/*
-data/immigration.db
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/database/.gitkeep
+
+# SQLite databases (archived - system now uses MySQL)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Keep archive directory structure
+!data/archive/.gitkeep
 
 # Environment variables
 .env
@@ -55,4 +71,6 @@ Thumbs.db
 
 # Temporary files
 *.tmp
+*.temp
 temp/
+.cache/
