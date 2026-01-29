@@ -5,6 +5,11 @@ Core business logic for visa extraction from text.
 Uses LLM or pattern matching to extract structured data.
 Supports dual extraction: visa-specific + general immigration content.
 
+FLEXIBLE CLASSIFICATION:
+- Dynamic prompts from schema templates
+- Saves to unified classified_data table
+- Tracks classification runs in buckets
+
 PERFORMANCE OPTIMIZATIONS:
 - Parallel processing: Classify multiple pages concurrently
 - Batch database operations: Save results in batches
@@ -14,9 +19,9 @@ No direct database access - uses repository.
 """
 
 import json
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from shared.models import CrawledPage, Visa, GeneralContent
+from shared.models import CrawledPage, Visa, GeneralContent, ClassifiedData
 from shared.logger import setup_logger
 from services.classifier.repository import ClassifierRepository
 
@@ -31,6 +36,7 @@ class ClassifierEngine:
     - Validate extracted data
     - Convert to Visa model
     - Process multiple pages concurrently
+    - Support flexible classification with dynamic templates
 
     Does NOT:
     - Access database directly
@@ -58,38 +64,460 @@ class ClassifierEngine:
         """
         self.config = config
         self.repo = repository
-        self.logger = setup_logger('classifier_engine')
+
+        # Setup logger with file output
+        from datetime import datetime
+        log_filename = f"classifier_{datetime.now().strftime('%Y%m%d')}.log"
+        self.logger = setup_logger('classifier_engine', log_file=log_filename)
 
         # Initialize LLM client
         self.llm_client = self._init_llm()
 
         # Get max workers from config or use default
         self.max_workers = self.config.get('max_workers', self.MAX_WORKERS)
+        
+        # Template manager for flexible classification
+        self._template_manager = None
 
     def _init_llm(self) -> Optional['LLMClient']:
         """Initialize LLM client with graceful fallback"""
+        self.logger.info("=" * 60)
+        self.logger.info("Initializing LLM client...")
         try:
             from shared.llm_client import LLMClient
+            self.logger.info("✓ LLMClient imported successfully")
+
             client = LLMClient()
+            self.logger.info(f"✓ LLMClient instantiated")
+
             if client.client is not None:  # Check if initialization succeeded
-                self.logger.info("✅ LLM-based extraction enabled")
+                self.logger.info(f"✅ LLM client initialized successfully!")
+                self.logger.info(f"   Provider: {client.provider}")
+                self.logger.info(f"   LLM-based extraction ENABLED")
+                self.logger.info("=" * 60)
                 return client
             else:
-                self.logger.info("💡 Will use pattern-based extraction")
+                self.logger.warning("❌ LLM client.client is None (initialization failed)")
+                self.logger.warning("   Reason: Check API key in .env file")
+                self.logger.info("💡 Falling back to pattern-based extraction")
+                self.logger.info("=" * 60)
                 return None
         except ImportError as e:
-            self.logger.warning(f"⚠️ LLM client not available: {e}")
-            self.logger.info("💡 Will use pattern-based extraction")
+            self.logger.error(f"❌ ImportError: Could not import LLMClient")
+            self.logger.error(f"   Error: {e}")
+            self.logger.info("💡 Falling back to pattern-based extraction")
+            self.logger.info("=" * 60)
             return None
         except Exception as e:
-            self.logger.warning(f"⚠️ LLM initialization failed: {str(e)[:100]}")
-            self.logger.info("💡 Will use pattern-based extraction")
+            self.logger.error(f"❌ Exception during LLM initialization")
+            self.logger.error(f"   Error type: {type(e).__name__}")
+            self.logger.error(f"   Error message: {str(e)}")
+            import traceback
+            self.logger.error(f"   Traceback:\n{traceback.format_exc()}")
+            self.logger.info("💡 Falling back to pattern-based extraction")
+            self.logger.info("=" * 60)
             return None
+
+    @property
+    def template_manager(self):
+        """Lazy-load template manager"""
+        if self._template_manager is None:
+            from services.schema_templates.manager import SchemaTemplateManager
+            self._template_manager = SchemaTemplateManager()
+        return self._template_manager
+
+    # ============ FLEXIBLE CLASSIFICATION METHODS ============
+
+    def classify_pages_flexible(
+        self,
+        pages: List[CrawledPage],
+        classification_type: str,
+        schema_template_id: str,
+        bucket_name: str = None,
+        on_progress: Callable[[int, int, str], None] = None,
+        on_item_extracted: Callable[[Dict], None] = None,
+        use_parallel: bool = True
+    ) -> Dict:
+        """
+        Classify pages using flexible schema templates.
+        
+        This is the new preferred method for classification.
+        Uses dynamic prompts from templates and saves to unified classified_data table.
+        
+        Args:
+            pages: List of CrawledPage objects to classify
+            classification_type: Type of classification (e.g., 'visa', 'general_content')
+            schema_template_id: Template to use for extraction
+            bucket_name: Optional name for the classification bucket
+            on_progress: Callback for progress updates (current, total, page_title)
+            on_item_extracted: Callback when an item is extracted (data)
+            use_parallel: Whether to use parallel processing
+            
+        Returns:
+            Dict with classification results
+        """
+        if not pages:
+            self.logger.warning("No pages to classify")
+            return {
+                'pages_processed': 0,
+                'items_extracted': 0,
+                'errors': 0,
+                'bucket_id': None
+            }
+
+        # Get template
+        template = self.template_manager.get_template(schema_template_id)
+        if not template:
+            raise ValueError(f"Template '{schema_template_id}' not found")
+
+        # Create bucket for tracking
+        bucket_id = None
+        if bucket_name:
+            bucket_id = self.repo.create_bucket(
+                bucket_name=bucket_name,
+                classification_type=classification_type,
+                schema_template_id=schema_template_id,
+                description=f"Classification run with {len(pages)} pages",
+                config={
+                    'parallel': use_parallel,
+                    'template': schema_template_id
+                }
+            )
+            self.logger.info(f"Created classification bucket: {bucket_id}")
+
+        # Run classification
+        if use_parallel and self.llm_client:
+            result = self._classify_pages_flexible_parallel(
+                pages=pages,
+                classification_type=classification_type,
+                template=template,
+                on_progress=on_progress,
+                on_item_extracted=on_item_extracted
+            )
+        else:
+            result = self._classify_pages_flexible_sequential(
+                pages=pages,
+                classification_type=classification_type,
+                template=template,
+                on_progress=on_progress,
+                on_item_extracted=on_item_extracted
+            )
+
+        # Update bucket with final stats
+        if bucket_id:
+            self.repo.update_bucket(
+                bucket_id=bucket_id,
+                status='completed',
+                pages_processed=result['pages_processed'],
+                items_extracted=result['items_extracted'],
+                errors=result['errors']
+            )
+
+        result['bucket_id'] = bucket_id
+        return result
+
+    def _classify_pages_flexible_sequential(
+        self,
+        pages: List[CrawledPage],
+        classification_type: str,
+        template,
+        on_progress: Callable = None,
+        on_item_extracted: Callable = None
+    ) -> Dict:
+        """Sequential flexible classification"""
+        items_extracted = 0
+        errors = 0
+
+        for i, page in enumerate(pages, 1):
+            try:
+                page_title = getattr(page, 'title', 'Unknown')[:60]
+                if on_progress:
+                    on_progress(i, len(pages), page_title)
+
+                data = self._extract_with_template(page, template)
+
+                if data:
+                    # Validate data against template
+                    is_valid, validation_errors = template.validate_data(data)
+                    
+                    # Save to database
+                    self.repo.save_classified_data(
+                        classification_type=classification_type,
+                        schema_template_id=template.template_id,
+                        data=data,
+                        title=data.get('title', data.get('visa_type', page_title)),
+                        country=getattr(page, 'country', ''),
+                        source_page_id=getattr(page, 'id', None),
+                        validation_status='valid' if is_valid else 'invalid',
+                        validation_errors=validation_errors if validation_errors else None
+                    )
+                    
+                    items_extracted += 1
+                    self.logger.info(f"[{i}/{len(pages)}] ✅ Extracted: {data.get('title', data.get('visa_type', 'item'))[:50]}")
+                    
+                    if on_item_extracted:
+                        on_item_extracted(data)
+                else:
+                    self.logger.debug(f"[{i}/{len(pages)}] No content extracted")
+
+            except Exception as e:
+                self.logger.error(f"[{i}/{len(pages)}] Error: {e}")
+                errors += 1
+
+        return {
+            'pages_processed': len(pages),
+            'items_extracted': items_extracted,
+            'errors': errors
+        }
+
+    def _classify_pages_flexible_parallel(
+        self,
+        pages: List[CrawledPage],
+        classification_type: str,
+        template,
+        on_progress: Callable = None,
+        on_item_extracted: Callable = None
+    ) -> Dict:
+        """Parallel flexible classification"""
+        items_extracted = 0
+        errors = 0
+        completed = 0
+        results_batch = []
+
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            future_to_page = {
+                executor.submit(self._extract_with_template_safe, page, template): page
+                for page in pages
+            }
+
+            for future in as_completed(future_to_page):
+                completed += 1
+                page = future_to_page[future]
+                page_title = getattr(page, 'title', 'Unknown')[:60]
+
+                try:
+                    if on_progress:
+                        on_progress(completed, len(pages), page_title)
+
+                    data = future.result()
+
+                    if data:
+                        # Validate data
+                        is_valid, validation_errors = template.validate_data(data)
+                        
+                        # Collect for batch save
+                        results_batch.append({
+                            'classification_type': classification_type,
+                            'schema_template_id': template.template_id,
+                            'data': data,
+                            'title': data.get('title', data.get('visa_type', page_title)),
+                            'country': getattr(page, 'country', ''),
+                            'source_page_id': getattr(page, 'id', None),
+                            'validation_status': 'valid' if is_valid else 'invalid',
+                            'validation_errors': validation_errors if validation_errors else None
+                        })
+                        
+                        items_extracted += 1
+                        self.logger.info(f"[{completed}/{len(pages)}] ✅ Extracted: {data.get('title', data.get('visa_type', 'item'))[:50]}")
+                        
+                        if on_item_extracted:
+                            on_item_extracted(data)
+
+                        # Batch save
+                        if len(results_batch) >= self.BATCH_SIZE:
+                            self._save_classified_batch(results_batch)
+                            results_batch = []
+                    else:
+                        self.logger.debug(f"[{completed}/{len(pages)}] No content extracted")
+
+                except Exception as e:
+                    self.logger.error(f"[{completed}/{len(pages)}] Error: {e}")
+                    errors += 1
+
+        # Save remaining batch
+        if results_batch:
+            self._save_classified_batch(results_batch)
+
+        return {
+            'pages_processed': len(pages),
+            'items_extracted': items_extracted,
+            'errors': errors
+        }
+
+    def _save_classified_batch(self, batch: List[Dict]):
+        """Save a batch of classified data items"""
+        for item in batch:
+            try:
+                self.repo.save_classified_data(**item)
+            except Exception as e:
+                self.logger.error(f"Error saving classified data: {e}")
+
+    def _extract_with_template(self, page: CrawledPage, template) -> Optional[Dict]:
+        """
+        Extract data from a page using a schema template.
+        
+        Args:
+            page: CrawledPage object
+            template: SchemaTemplate object
+            
+        Returns:
+            Extracted data as dict, or None if extraction failed
+        """
+        if not self.llm_client:
+            self.logger.warning("LLM client not available for template extraction")
+            return None
+
+        # Get page content
+        content = getattr(page, 'content', '')
+        if not content or len(content.strip()) < 100:
+            return None
+
+        # Limit text length
+        if len(content) > self.MAX_TEXT_LENGTH:
+            content = content[:self.MAX_TEXT_LENGTH]
+
+        # Build prompt from template
+        country = getattr(page, 'country', '')
+        prompt = self.template_manager.build_extraction_prompt(
+            template_id=template.template_id,
+            content=content,
+            country=country
+        )
+
+        try:
+            # Call LLM
+            response = self._call_llm_with_retry(prompt)
+            
+            if not response:
+                return None
+
+            # Parse JSON response
+            data = self._parse_llm_json_response(response)
+            
+            if not data:
+                return None
+
+            # Add source URL if available
+            if hasattr(page, 'url'):
+                data['source_url'] = page.url
+
+            return data
+
+        except Exception as e:
+            self.logger.error(f"Template extraction failed: {e}")
+            return None
+
+    def _extract_with_template_safe(self, page: CrawledPage, template) -> Optional[Dict]:
+        """Thread-safe wrapper for template extraction"""
+        try:
+            return self._extract_with_template(page, template)
+        except Exception as e:
+            self.logger.error(f"Template extraction error: {e}")
+            return None
+
+    def _call_llm_with_retry(self, prompt: str, max_retries: int = 2) -> Optional[str]:
+        """Call LLM with retry logic"""
+        for attempt in range(max_retries + 1):
+            try:
+                # Get LLM configuration
+                if self.llm_client.config_manager:
+                    llm_config = self.llm_client.config_manager.get_llm_config()
+                    model = llm_config.get('model')
+                    
+                    # Preference: classifier-specific settings > global LLM settings > default
+                    temperature = self.llm_client.config_manager.get('classifier.temperature')
+                    if temperature is None:
+                        temperature = llm_config.get('temperature', 0.3)
+                    
+                    max_tokens = self.llm_client.config_manager.get('classifier.max_tokens')
+                    if max_tokens is None:
+                        max_tokens = llm_config.get('max_tokens', 4000)
+                else:
+                    model = "google/gemini-2.0-flash-001:free"
+                    temperature = 0.3
+                    max_tokens = 4000
+
+                response = self.llm_client.client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=float(temperature),
+                    max_tokens=int(max_tokens)
+                )
+                return response.choices[0].message.content
+            except Exception as e:
+                if attempt < max_retries:
+                    self.logger.warning(f"LLM call failed (attempt {attempt + 1}), retrying: {e}")
+                    import time
+                    time.sleep(1)
+                else:
+                    self.logger.error(f"LLM call failed after {max_retries + 1} attempts: {e}")
+                    return None
+        return None
+
+    def _parse_llm_json_response(self, response: str) -> Optional[Dict]:
+        """Parse JSON from LLM response with error handling"""
+        if not response:
+            return None
+
+        content = response.strip()
+
+        # Check for empty or non-JSON response
+        if not content or (not content.startswith('[') and not content.startswith('{')):
+            # Try to extract JSON from markdown code blocks
+            if "```json" in content:
+                content = content.split("```json")[1].split("```")[0].strip()
+            elif "```" in content:
+                content = content.split("```")[1].split("```")[0].strip()
+            
+            if not content.startswith('[') and not content.startswith('{'):
+                self.logger.warning("LLM returned non-JSON response")
+                return None
+
+        try:
+            # Find the JSON portion
+            start_idx = min(
+                content.find('[') if '[' in content else len(content),
+                content.find('{') if '{' in content else len(content)
+            )
+            
+            if start_idx >= len(content):
+                return None
+
+            # Find matching end bracket
+            open_char = content[start_idx]
+            close_char = ']' if open_char == '[' else '}'
+            depth = 0
+            end_idx = start_idx
+            
+            for i in range(start_idx, len(content)):
+                if content[i] == open_char:
+                    depth += 1
+                elif content[i] == close_char:
+                    depth -= 1
+                    if depth == 0:
+                        end_idx = i + 1
+                        break
+
+            json_str = content[start_idx:end_idx]
+            data = json.loads(json_str)
+
+            # If it's an array, return the first item (or dict if single object)
+            if isinstance(data, list):
+                return data[0] if data else None
+            return data
+
+        except json.JSONDecodeError as e:
+            self.logger.error(f"JSON parsing failed: {e}")
+            return None
+
+    # ============ LEGACY CLASSIFICATION METHODS ============
 
     def classify_pages(self, country: str = None, skip_classified: bool = True, use_parallel: bool = True) -> Dict:
         """
-        Classify all pages for a country using dual extraction.
+        Classify all pages for a country using dual extraction (LEGACY METHOD).
         Extracts both visa-specific and general immigration content.
+        
+        For new code, prefer classify_pages_flexible() which uses dynamic templates.
 
         Args:
             country: Optional country filter
@@ -339,8 +767,10 @@ class ClassifierEngine:
 
             # Use LLM if available, otherwise patterns (legacy)
             if self.llm_client:
+                self.logger.debug(f"Using LLM extraction for: {page.title[:50]}")
                 return self._extract_with_llm_dual(page.content, page.country, page)
             else:
+                self.logger.info(f"⚠️ Using PATTERN extraction (LLM not available) for: {page.title[:50]}")
                 # Fallback to visa-only extraction for pattern-based
                 visa_data = self._extract_with_patterns(page.content, page.country, page)
                 visa = self._create_visa_model(visa_data, page) if visa_data else None
@@ -396,18 +826,96 @@ class ClassifierEngine:
         prompt = build_dual_extraction_prompt(text, country, schema_config)
 
         try:
-            response = self.llm_client.chat([
-                {"role": "user", "content": prompt}
-            ])
+            self.logger.debug(f"Calling LLM API...")
+            # Override max_tokens for extraction - need more for detailed JSON
+            original_chat = self.llm_client.chat
+
+            # Temporarily increase max_tokens for this call
+            def chat_with_more_tokens(messages):
+                if self.llm_client.config_manager:
+                    llm_config = self.llm_client.config_manager.get_llm_config()
+                    model = llm_config.get('model')
+                    
+                    # Preference: classifier-specific settings > global LLM settings > default
+                    temperature = self.llm_client.config_manager.get('classifier.temperature')
+                    if temperature is None:
+                        temperature = llm_config.get('temperature', 0.3)
+                    
+                    max_tokens = self.llm_client.config_manager.get('classifier.max_tokens')
+                    if max_tokens is None:
+                        max_tokens = llm_config.get('max_tokens', 4000)
+                else:
+                    model = "google/gemini-2.0-flash-001:free"
+                    temperature = 0.3
+                    max_tokens = 4000
+
+                response = self.llm_client.client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    temperature=float(temperature),
+                    max_tokens=int(max_tokens)
+                )
+                return response.choices[0].message.content
+
+            response = chat_with_more_tokens([{"role": "user", "content": prompt}])
+            self.logger.debug(f"LLM response received: {len(response)} chars")
 
             # Parse JSON response (should be an array)
             content = response.strip()
+
+            # Check if LLM refused or returned non-JSON text
+            if not content:
+                self.logger.warning(f"⚠️ LLM returned empty response")
+                return None, None
+
+            # Handle markdown code blocks
             if "```json" in content:
                 content = content.split("```json")[1].split("```")[0].strip()
             elif "```" in content:
                 content = content.split("```")[1].split("```")[0].strip()
 
+            # Check if it starts with [ or { (valid JSON)
+            if not content.startswith('[') and not content.startswith('{'):
+                self.logger.warning(f"⚠️ LLM returned non-JSON text: {content[:100]}...")
+                return None, None
+
+            # Try to extract just the JSON part if there's extra text
+            # Find the first [ or { and last ] or }
+            start_idx = min(
+                content.find('[') if '[' in content else len(content),
+                content.find('{') if '{' in content else len(content)
+            )
+
+            if start_idx < len(content):
+                # Find matching closing bracket/brace
+                if content[start_idx] == '[':
+                    # Count brackets to find the end
+                    bracket_count = 0
+                    end_idx = start_idx
+                    for i in range(start_idx, len(content)):
+                        if content[i] == '[':
+                            bracket_count += 1
+                        elif content[i] == ']':
+                            bracket_count -= 1
+                            if bracket_count == 0:
+                                end_idx = i + 1
+                                break
+                    content = content[start_idx:end_idx]
+                elif content[start_idx] == '{':
+                    bracket_count = 0
+                    end_idx = start_idx
+                    for i in range(start_idx, len(content)):
+                        if content[i] == '{':
+                            bracket_count += 1
+                        elif content[i] == '}':
+                            bracket_count -= 1
+                            if bracket_count == 0:
+                                end_idx = i + 1
+                                break
+                    content = content[start_idx:end_idx]
+
             extraction_array = json.loads(content)
+            self.logger.debug(f"JSON parsed successfully: {type(extraction_array)}")
 
             # Handle case where LLM returns object instead of array
             if isinstance(extraction_array, dict):
@@ -421,22 +929,153 @@ class ClassifierEngine:
                 item_type = item.get('type', '').lower()
                 data = item.get('data', {})
 
+                # Normalize data to fix common LLM mistakes
+                data = self._normalize_llm_data(data, item_type)
+
                 if item_type == 'visa' and data.get('visa_type'):
                     # Create Visa model
                     visa = self._create_visa_model(data, page)
+                    self.logger.info(f"✅ LLM extracted VISA: {visa.visa_type}")
 
                 elif item_type == 'general' and data.get('content_type'):
                     # Create GeneralContent model
                     general_content = self._create_general_content_model(data, page)
+                    self.logger.info(f"✅ LLM extracted GENERAL: {general_content.title[:50]}")
+
+            if not visa and not general_content:
+                self.logger.warning(f"⚠️ LLM returned no extractable content")
 
             return visa, general_content
 
         except json.JSONDecodeError as e:
-            self.logger.error(f"Failed to parse JSON: {e}")
+            self.logger.error(f"❌ JSON parsing failed: {e}")
+            self.logger.error(f"Response was: {response[:400]}...")
+
+            # Check if it looks like truncated JSON
+            if "Unterminated string" in str(e) or "Expecting" in str(e):
+                self.logger.warning(f"⚠️ Looks like truncated JSON (hit token limit)")
+                self.logger.warning(f"   Try shortening the input text or increasing max_tokens")
+
+            # Try to salvage partial JSON for general content
+            # Sometimes we can extract the first object even if the rest is broken
+            try:
+                # Try to find and extract just the first complete object
+                if '"type": "general"' in content or '"type": "visa"' in content:
+                    # Find first { and try to parse up to matching }
+                    start = content.find('{')
+                    if start >= 0:
+                        depth = 0
+                        for i in range(start, len(content)):
+                            if content[i] == '{':
+                                depth += 1
+                            elif content[i] == '}':
+                                depth -= 1
+                                if depth == 0:
+                                    # Try to parse just this one object
+                                    partial = '[' + content[start:i+1] + ']'
+                                    try:
+                                        extraction_array = json.loads(partial)
+                                        self.logger.warning(f"⚠️ Salvaged partial data from truncated response")
+
+                                        # Continue with normalization
+                                        for item in extraction_array:
+                                            item_type = item.get('type', '').lower()
+                                            data = item.get('data', {})
+                                            data = self._normalize_llm_data(data, item_type)
+
+                                            if item_type == 'visa' and data.get('visa_type'):
+                                                visa = self._create_visa_model(data, page)
+                                                self.logger.info(f"✅ LLM extracted VISA (partial): {visa.visa_type}")
+                                                return visa, None
+                                            elif item_type == 'general' and data.get('content_type'):
+                                                general_content = self._create_general_content_model(data, page)
+                                                self.logger.info(f"✅ LLM extracted GENERAL (partial): {general_content.title[:50]}")
+                                                return None, general_content
+                                    except:
+                                        pass
+                                    break
+            except Exception:
+                pass
+
             return None, None
         except Exception as e:
-            self.logger.error(f"LLM dual extraction failed: {e}")
+            self.logger.error(f"❌ LLM extraction exception: {e}")
+            import traceback
+            self.logger.error(traceback.format_exc())
             return None, None
+
+    def _normalize_llm_data(self, data: Dict, item_type: str) -> Dict:
+        """
+        Normalize LLM response data to fix common formatting mistakes.
+
+        Args:
+            data: Raw data from LLM
+            item_type: 'visa' or 'general'
+
+        Returns:
+            Normalized data dict
+        """
+        if item_type == 'visa':
+            # Fix requirements if returned as array instead of dict
+            if 'requirements' in data and isinstance(data['requirements'], list):
+                self.logger.warning(f"⚠️ LLM returned requirements as array, converting to dict")
+                # Convert array to other field
+                data['requirements'] = {
+                    'other': data['requirements']
+                }
+
+            # Ensure requirements is a dict with proper structure
+            if 'requirements' in data and isinstance(data['requirements'], dict):
+                reqs = data['requirements']
+                # Ensure age is dict if it exists and is not already
+                if 'age' in reqs and not isinstance(reqs['age'], dict):
+                    if reqs['age']:
+                        data['requirements']['age'] = {'min': None, 'max': None, 'note': str(reqs['age'])}
+                    else:
+                        data['requirements']['age'] = {}
+
+            # Fix fees if returned as array instead of dict
+            if 'fees' in data:
+                if isinstance(data['fees'], list):
+                    self.logger.warning(f"⚠️ LLM returned fees as array, converting to dict")
+                    # Try to extract meaningful fee info
+                    fee_list = data['fees']
+                    if fee_list:
+                        # If first item looks like a number, treat as application fee
+                        if isinstance(fee_list[0], (int, float)):
+                            data['fees'] = {'application_fee': str(fee_list[0])}
+                        else:
+                            data['fees'] = {'other': ', '.join(str(f) for f in fee_list)}
+                    else:
+                        data['fees'] = {}
+                elif not isinstance(data['fees'], dict):
+                    # Single value - convert to dict
+                    data['fees'] = {'application_fee': str(data['fees'])}
+
+        elif item_type == 'general':
+            # Fix application_links if returned as strings instead of objects
+            if 'application_links' in data and isinstance(data['application_links'], list):
+                fixed_links = []
+                for link in data['application_links']:
+                    if isinstance(link, str):
+                        # Convert string to proper object
+                        self.logger.warning(f"⚠️ LLM returned link as string, converting to object")
+                        # If it looks like a URL, use it as URL with generic label
+                        if link.startswith('http'):
+                            fixed_links.append({'label': 'Application Link', 'url': link})
+                        else:
+                            # It's probably a label without URL
+                            fixed_links.append({'label': link, 'url': None})
+                    elif isinstance(link, dict):
+                        # Ensure it has both keys
+                        if 'label' not in link:
+                            link['label'] = 'Link'
+                        if 'url' not in link:
+                            link['url'] = None
+                        fixed_links.append(link)
+                data['application_links'] = fixed_links
+
+        return data
 
     def _extract_with_llm(self, text: str, country: str) -> Optional[Dict]:
         """
@@ -561,6 +1200,7 @@ Return ONLY valid JSON, no other text."""
 
     def _create_visa_model(self, data: Dict, page: CrawledPage) -> Visa:
         """Convert extracted data to Visa model"""
+        from datetime import datetime
         return Visa(
             visa_type=data.get('visa_type', f'{page.country} Visa'),
             country=page.country,
@@ -569,7 +1209,8 @@ Return ONLY valid JSON, no other text."""
             fees=data.get('fees', {}),
             processing_time=data.get('processing_time', ''),
             documents_required=data.get('documents_required', []),
-            source_urls=[page.url]
+            source_urls=[page.url],
+            created_at=datetime.now().isoformat()
         )
 
     def _create_general_content_model(self, data: Dict, page) -> GeneralContent:
@@ -607,6 +1248,7 @@ Return ONLY valid JSON, no other text."""
                             link_obj['url'] = url
                             break
 
+        from datetime import datetime
         return GeneralContent(
             country=page_country,
             title=data.get('title', page_title or 'Immigration Information'),
@@ -616,5 +1258,6 @@ Return ONLY valid JSON, no other text."""
             content=data.get('content', ''),
             application_links=app_links,
             source_url=source_url,
-            metadata=data.get('metadata', {})
+            metadata=data.get('metadata', {}),
+            created_at=datetime.now().isoformat()
         )

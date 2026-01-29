@@ -15,7 +15,7 @@ from collections import deque
 from typing import Dict, List, Optional, Set, Any, Callable
 
 from shared.logger import setup_logger
-from services.crawler.browser.config import BrowserConfig, get_browser_launch_args
+from services.crawler.browser.config import BrowserConfig, get_browser_launch_args, get_stealth_headers
 from services.crawler.browser.errors import BrowserCrawlerError
 from services.crawler.browser.metrics import CrawlMetrics, get_current_memory_mb
 from services.crawler.browser.page_processor import PageProcessor
@@ -151,19 +151,37 @@ class AsyncBrowserCrawler:
             playwright_start = time.time()
             playwright = await async_playwright().start()
             self.logger.info(f"✅ Playwright started ({time.time() - playwright_start:.2f}s)")
-            
+
             self.logger.info("-" * 40)
-            self.logger.info("STEP 2: Launching Chromium browser...")
+            browser_type = self.config.browser_type
+            self.logger.info(f"STEP 2: Launching {browser_type.capitalize()} browser...")
             self.logger.info(f"  - Headless mode: {self.config.headless}")
-            
+
             browser_start = time.time()
-            browser = await playwright.chromium.launch(
-                headless=self.config.headless,
-                timeout=self.config.browser_launch_timeout_ms,
-                args=get_browser_launch_args()
-            )
-            self.logger.info(f"✅ Browser launched ({time.time() - browser_start:.2f}s)")
-            
+
+            # Select browser engine based on config
+            if browser_type == 'firefox':
+                browser = await playwright.firefox.launch(
+                    headless=self.config.headless,
+                    timeout=self.config.browser_launch_timeout_ms,
+                    firefox_user_prefs={
+                        'dom.webdriver.enabled': False,
+                        'useAutomationExtension': False,
+                    }
+                )
+            elif browser_type == 'webkit':
+                browser = await playwright.webkit.launch(
+                    headless=self.config.headless,
+                    timeout=self.config.browser_launch_timeout_ms,
+                )
+            else:
+                browser = await playwright.chromium.launch(
+                    headless=self.config.headless,
+                    timeout=self.config.browser_launch_timeout_ms,
+                    args=get_browser_launch_args()
+                )
+            self.logger.info(f"✅ {browser_type.capitalize()} browser launched ({time.time() - browser_start:.2f}s)")
+
             return playwright, browser
         
         try:
@@ -229,7 +247,7 @@ class AsyncBrowserCrawler:
         """Get the browser instance."""
         return self._browser
     
-    def crawl_country(self, country_name: str, seed_urls: List[str]) -> Dict:
+    def crawl_country(self, country_name: str, seed_urls: List[str], session_id: Optional[str] = None, progress_callback=None) -> Dict:
         """Crawl a country's website."""
         # Initialize state
         self.visited.clear()
@@ -247,7 +265,7 @@ class AsyncBrowserCrawler:
         
         # Run the crawl in the dedicated thread
         result = self._thread.run_coroutine(
-            self._crawl_all_pages(country_name)
+            self._crawl_all_pages(country_name, session_id, progress_callback)
         )
         
         # Finalize metrics
@@ -258,7 +276,7 @@ class AsyncBrowserCrawler:
         
         return result
     
-    async def _crawl_all_pages(self, country_name: str) -> Dict:
+    async def _crawl_all_pages(self, country_name: str, session_id: Optional[str] = None, progress_callback=None) -> Dict:
         """Async method to crawl all pages."""
         pages_crawled = 0
         pages_saved = 0
@@ -293,6 +311,9 @@ class AsyncBrowserCrawler:
                     continue
                 
                 try:
+                    if progress_callback:
+                        progress_callback(pages_crawled, pages_saved, url)
+
                     page_start = time.time()
                     page_data = await self._crawl_page(context, url, country_name, depth)
                     page_duration = time.time() - page_start
@@ -300,7 +321,7 @@ class AsyncBrowserCrawler:
                     if page_data:
                         try:
                             save_start = time.time()
-                            self.repo.save_page(page_data)
+                            self.repo.save_page(page_data, session_id=session_id)
                             save_duration = time.time() - save_start
                             
                             pages_saved += 1
@@ -400,23 +421,45 @@ class AsyncBrowserCrawler:
         """Create a browser context with optimal settings."""
         context_start = time.time()
         self.logger.info("Creating browser context (async mode)...")
-        
+
         if not self._browser:
             raise BrowserCrawlerError(
                 "Browser is None when creating context",
                 error_type=BrowserCrawlerError.TYPE_NOT_INITIALIZED
             )
-        
-        context = await self._browser.new_context(
-            viewport={'width': 1920, 'height': 1080},
-            user_agent=self.config.user_agent,
-            ignore_https_errors=True,
-            java_script_enabled=True,
-            bypass_csp=True,
-        )
-        
-        # Set up resource blocking
-        if self.config.block_resources:
+
+        # Get stealth headers if stealth mode is enabled
+        extra_headers = get_stealth_headers() if self.config.stealth_mode else {}
+
+        # Build context options
+        context_options = {
+            'viewport': {'width': 1920, 'height': 1080},
+            'user_agent': self.config.user_agent,
+            'ignore_https_errors': True,
+            'java_script_enabled': True,
+            'bypass_csp': True,
+            'extra_http_headers': extra_headers,
+            'device_scale_factor': 1,
+            'is_mobile': False,
+            'has_touch': False,
+            'locale': 'en-US',
+            'timezone_id': 'America/New_York',
+        }
+
+        # Add proxy if configured
+        proxy_config = self.config.proxy_config
+        if proxy_config:
+            context_options['proxy'] = proxy_config
+            self.logger.info(f"  - Proxy: {proxy_config['server']}")
+
+        context = await self._browser.new_context(**context_options)
+
+        if self.config.stealth_mode:
+            self.logger.info("  - Stealth mode: ON (headers, locale, timezone)")
+
+        # Set up resource blocking (disabled when stealth mode requires it)
+        should_block = self.config.block_resources and not self.config.disable_resource_blocking_for_stealth
+        if should_block:
             blocked_types = ['image', 'font', 'media']
             if self.config.block_stylesheets:
                 blocked_types.append('stylesheet')
@@ -501,23 +544,38 @@ class AsyncBrowserCrawler:
         if not self.config.smart_wait_enabled:
             await page.wait_for_timeout(self.config.dynamic_wait_ms)
             return
-        
+
         wait_start = time.time()
-        
+
         try:
             await page.wait_for_load_state('networkidle', timeout=min(self.config.dynamic_wait_ms, 3000))
             self.logger.debug(f"  - Network idle ({time.time() - wait_start:.2f}s)")
-            return
         except Exception:
             pass
-        
+
+        # Detect bot challenges (Cloudflare, CAPTCHA, etc.)
+        try:
+            challenge_detected = await page.evaluate('''() => {
+                const body = document.body?.innerText.toLowerCase() || '';
+                return ['checking your browser', 'please wait', 'security check',
+                        'just a moment', 'verifying', 'ddos protection'].some(s => body.includes(s));
+            }''')
+
+            if challenge_detected:
+                self.logger.info("Bot challenge detected, waiting for resolution...")
+                await page.wait_for_timeout(self.config.extended_wait_for_challenges)
+                self.logger.debug(f"  - Extended wait for challenge ({self.config.extended_wait_for_challenges}ms)")
+                return
+        except Exception:
+            pass
+
         try:
             await page.wait_for_load_state('domcontentloaded', timeout=1000)
         except Exception:
             pass
-        
+
         remaining = max(0, self.config.dynamic_wait_ms - int((time.time() - wait_start) * 1000))
         if remaining > 100:
             await page.wait_for_timeout(min(remaining, 500))
-        
+
         self.logger.debug(f"  - Smart wait complete ({time.time() - wait_start:.2f}s)")

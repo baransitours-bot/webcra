@@ -2,7 +2,8 @@
 REM Launch Crawler Service API
 REM For Windows
 REM Requirements: 3.1 - Initialize Playwright in its own process
-
+REM Change directory to project root
+cd /d "%~dp0..\.."
 echo.
 echo 🕷️  Starting Crawler Service API...
 echo.

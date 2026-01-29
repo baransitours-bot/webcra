@@ -119,12 +119,33 @@ class ConfigTab:
             help="Choose which countries to crawl"
         )
 
+        st.markdown("### 📦 Session Information")
+        
+        # Auto-generate default session name
+        from datetime import datetime
+        if 'session_name_input' not in st.session_state:
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            country_names = '_'.join(countries[:2]) if countries else "Global"
+            st.session_state.session_name_input = f"{country_names}_Crawl_{timestamp}"
+            
+        session_name = st.text_input(
+            "Session Name",
+            value=st.session_state.session_name_input,
+            help="Name for this crawl session (for tracking and data selection)",
+            key="default_session_name"
+        )
+        
+        # Update session state
+        st.session_state.session_name_input = session_name
+        st.caption("💡 This session name will be used to group all pages from this crawl run")
+
         return {
             'countries': countries,
             'max_pages': max_pages_default,
             'max_depth': max_depth_default,
             'request_delay': delay_default,
             'crawler_mode': crawler_mode_value,
+            'session_name': session_name,
             'mode': 'default'
         }
 
@@ -190,6 +211,26 @@ class ConfigTab:
                 key="custom_request_delay"
             )
 
+        st.markdown("### 📦 Session Information")
+        
+        # Auto-generate default session name
+        from datetime import datetime
+        if 'session_name_input_custom' not in st.session_state:
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            country_names = '_'.join(countries[:2]) if countries else "Global"
+            st.session_state.session_name_input_custom = f"{country_names}_Crawl_{timestamp}"
+            
+        session_name = st.text_input(
+            "Session Name",
+            value=st.session_state.session_name_input_custom,
+            help="Name for this crawl session (for tracking and data selection)",
+            key="custom_session_name"
+        )
+        
+        # Update session state
+        st.session_state.session_name_input_custom = session_name
+        st.caption("💡 This session name will be used to group all pages from this crawl run")
+
         # Update defaults in session state
         st.session_state.custom_config_defaults.update({
             'countries': countries,
@@ -204,5 +245,6 @@ class ConfigTab:
             'max_depth': max_depth,
             'request_delay': request_delay,
             'crawler_mode': crawler_mode_value,
+            'session_name': session_name,
             'mode': 'custom'
         }

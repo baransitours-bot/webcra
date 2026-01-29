@@ -10,8 +10,9 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import yaml
 from shared.database import Database
+from shared.config_manager import get_config
+from shared.service_config import get_service_config
 
 
 def print_section(title):
@@ -25,53 +26,36 @@ def test_config_sources():
     """Test where configurations are being read from"""
     print_section("CONFIG SOURCE TEST")
 
-    configs_to_check = {
-        "Crawler": "services/crawler/config.yaml",
-        "Classifier": "services/classifier/config.yaml",
-        "Matcher": "services/matcher/config.yaml",
-        "Assistant": "services/assistant/config.yaml"
-    }
+    config = get_config()
 
-    for service, config_path in configs_to_check.items():
-        print(f"\n{service} Config:")
-        print(f"  File: {config_path}")
+    services_to_check = ["crawler", "classifier", "matcher", "assistant"]
 
-        if not Path(config_path).exists():
-            print(f"  ❌ File not found")
-            continue
+    for service in services_to_check:
+        print(f"\n{service.title()} Config:")
+        print(f"  Source: ConfigManager (Database > YAML)")
 
         try:
-            with open(config_path, 'r') as f:
-                config = yaml.safe_load(f)
+            # Get service settings from ConfigManager
+            service_settings = config.get_service_settings(service)
 
-            # Check if it has LLM config
-            if 'llm' in config:
-                provider = config['llm'].get('provider', 'N/A')
-                print(f"  LLM Provider: {provider}")
-
-                # Check API key source
-                if provider == 'openrouter':
-                    api_key_env = config['llm']['openrouter'].get('api_key_env', 'N/A')
-                elif provider == 'openai':
-                    api_key_env = config['llm']['openai'].get('api_key_env', 'N/A')
-                else:
-                    api_key_env = 'N/A'
-
-                print(f"  API Key Config: {api_key_env}")
-
-                # Check if it's direct key or env variable
-                if api_key_env.startswith('sk-'):
-                    print(f"  ✅ Source: DIRECT KEY in YAML file")
-                else:
-                    env_value = os.getenv(api_key_env)
-                    if env_value:
-                        print(f"  ✅ Source: ENVIRONMENT VARIABLE ({api_key_env})")
-                        print(f"  ✅ Value exists: {env_value[:10]}...")
-                    else:
-                        print(f"  ⚠️  Source: ENVIRONMENT VARIABLE ({api_key_env})")
-                        print(f"  ❌ NOT SET in environment")
+            if service_settings:
+                print(f"  ✅ Settings found: {len(service_settings)} keys")
+                for key, value in list(service_settings.items())[:3]:
+                    print(f"    - {key}: {str(value)[:30]}")
             else:
-                print(f"  ⚠️  No LLM config in this service")
+                print(f"  ⚠️  No settings in database for {service}")
+
+            # Check LLM config (shared across services)
+            llm_config = config.get_llm_config()
+            provider = llm_config.get('provider', 'N/A')
+            print(f"  LLM Provider: {provider}")
+
+            # Check API key
+            api_key = config.get_api_key()
+            if api_key:
+                print(f"  ✅ API Key: {api_key[:8]}... (configured)")
+            else:
+                print(f"  ⚠️  API Key: Not configured")
 
         except Exception as e:
             print(f"  ❌ Error reading config: {str(e)}")
@@ -167,13 +151,15 @@ def test_crawler():
         from services.crawler.spider import ImmigrationCrawler
         print("✅ Crawler module imports successfully")
 
-        # Check config
-        with open('services/crawler/config.yaml', 'r') as f:
-            config = yaml.safe_load(f)
+        # Check config via ConfigManager
+        service_config = get_service_config()
+        crawler_config = service_config.get_crawler_config()
 
-        print(f"✅ Crawler config loaded")
-        print(f"  Keywords: {len(config.get('keywords', []))} defined")
-        print(f"  Exclude patterns: {len(config.get('exclude_patterns', []))} defined")
+        print(f"✅ Crawler config loaded from ConfigManager")
+        keywords = crawler_config.get('keywords', [])
+        exclude_patterns = crawler_config.get('exclude_patterns', [])
+        print(f"  Keywords: {len(keywords)} defined")
+        print(f"  Exclude patterns: {len(exclude_patterns)} defined")
 
         # Check if we have crawled data
         db = Database()
@@ -197,15 +183,16 @@ def test_classifier():
         from services.classifier.visa_extractor import VisaExtractor
         print("✅ Classifier module imports successfully")
 
-        # Check config
-        with open('services/classifier/config.yaml', 'r') as f:
-            config = yaml.safe_load(f)
+        # Check config via ConfigManager
+        service_config = get_service_config()
+        classifier_config = service_config.get_classifier_config()
 
-        print(f"✅ Classifier config loaded")
+        print(f"✅ Classifier config loaded from ConfigManager")
 
-        if 'llm' in config:
-            provider = config['llm'].get('provider')
-            model = config['llm'].get(provider, {}).get('model')
+        llm_config = classifier_config.get('llm', {})
+        if llm_config:
+            provider = llm_config.get('provider')
+            model = llm_config.get('model')
             print(f"  LLM Provider: {provider}")
             print(f"  Model: {model}")
 
@@ -234,13 +221,13 @@ def test_matcher():
         from services.matcher.scorer import EligibilityScorer
         print("✅ Matcher modules import successfully")
 
-        # Check config
-        with open('services/matcher/config.yaml', 'r') as f:
-            config = yaml.safe_load(f)
+        # Check config via ConfigManager
+        service_config = get_service_config()
+        matcher_config = service_config.get_matcher_config()
 
-        print(f"✅ Matcher config loaded")
-        print(f"  Education levels: {len(config.get('education_levels', {}))} defined")
-        print(f"  Scoring weights configured: {bool(config.get('scoring'))}")
+        print(f"✅ Matcher config loaded from ConfigManager")
+        print(f"  Education levels: {len(matcher_config.get('education_levels', {}))} defined")
+        print(f"  Scoring weights configured: {bool(matcher_config.get('scoring'))}")
 
         # Test a sample match
         db = Database()
@@ -254,7 +241,7 @@ def test_matcher():
                 'target_countries': ['usa']
             }
 
-            ranker = VisaRanker(config)
+            ranker = VisaRanker(matcher_config)
             matches = ranker.rank_all_visas(sample_profile, visas)
 
             print(f"  Test profile matched: {len(matches)} visas")
@@ -307,30 +294,24 @@ def test_assistant():
         from services.assistant.llm_client import LLMClient
         print("✅ Assistant modules import successfully")
 
-        # Check config
-        with open('services/assistant/config.yaml', 'r') as f:
-            config = yaml.safe_load(f)
+        # Check config via ConfigManager
+        service_config = get_service_config()
+        assistant_config = service_config.get_assistant_config()
 
-        print(f"✅ Assistant config loaded")
+        print(f"✅ Assistant config loaded from ConfigManager")
 
-        provider = config['llm'].get('provider')
+        llm_config = assistant_config.get('llm', {})
+        provider = llm_config.get('provider')
         print(f"  LLM Provider: {provider}")
 
-        # Check API key availability
-        if provider == 'openrouter':
-            api_key_env = config['llm']['openrouter']['api_key_env']
+        # Check API key via ConfigManager
+        config = get_config()
+        api_key = config.get_api_key()
+        if api_key:
+            print(f"  ✅ API key configured: {api_key[:8]}...")
         else:
-            api_key_env = config['llm']['openai']['api_key_env']
-
-        if api_key_env.startswith('sk-'):
-            print(f"  ✅ API key configured directly in YAML")
-        else:
-            env_value = os.getenv(api_key_env)
-            if env_value:
-                print(f"  ✅ API key found in environment: {api_key_env}")
-            else:
-                print(f"  ⚠️  API key NOT found: {api_key_env}")
-                print(f"  Set with: export {api_key_env}='your-key'")
+            print(f"  ⚠️  API key NOT configured")
+            print(f"  Set OPENROUTER_API_KEY or OPENAI_API_KEY in .env")
 
     except Exception as e:
         print(f"❌ Assistant test failed: {str(e)}")

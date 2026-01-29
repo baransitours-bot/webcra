@@ -25,7 +25,7 @@ class ServiceStatus:
     **Requirements: 1.2** - Show start instructions when unavailable
     """
     
-    DEFAULT_SERVICE_URL = "http://localhost:8001"
+    DEFAULT_SERVICE_URL = "http://localhost:8065"
     
     @staticmethod
     def check_service(base_url: Optional[str] = None) -> Dict[str, Any]:
@@ -122,7 +122,7 @@ start-crawler-service.bat
 python services/crawler/run_service.py
 ```
 
-The service will start on `http://localhost:8001` by default.
+The service will start on `http://localhost:8065` by default.
 
 **Note:** Browser crawling requires the crawler service to be running.
 Simple HTTP crawling can work without the service.
@@ -178,7 +178,7 @@ start-crawler-service.bat
 python services/crawler/run_service.py
 ```
 
-The service will start on `http://localhost:8001` by default.
+The service will start on `http://localhost:8065` by default.
 
 **Note:** Browser crawling requires the crawler service to be running.
 Simple HTTP crawling can work without the service.

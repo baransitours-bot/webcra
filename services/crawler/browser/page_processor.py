@@ -10,7 +10,19 @@ from typing import List, Optional
 from urllib.parse import urljoin, urlparse
 
 from shared.models import CrawledPage
+from shared.logger import setup_logger
 from services.crawler.browser.config import BrowserConfig
+
+
+# Indicators that a page is an access denied/bot blocked page
+ACCESS_DENIED_INDICATORS = [
+    'access denied', 'forbidden', '403', 'blocked',
+    'cloudflare', 'ray id', 'ddos protection',
+    'captcha', 'verify you are human', 'bot detected',
+    'checking your browser', 'security check',
+    'please enable cookies', 'enable javascript',
+    'automated access', 'suspicious activity',
+]
 
 
 class PageProcessor:
@@ -27,11 +39,12 @@ class PageProcessor:
     def __init__(self, config: BrowserConfig):
         """
         Initialize page processor.
-        
+
         Args:
             config: Browser configuration
         """
         self.config = config
+        self.logger = setup_logger('page_processor')
     
     def process_html(
         self, 
@@ -64,10 +77,15 @@ class PageProcessor:
         # Extract text content
         text_content = self._extract_text(soup)
         
+        # Check for access denied/bot blocked pages
+        if self._is_access_denied_page(text_content, title):
+            self.logger.warning(f"⚠️ Access denied page detected, skipping: {title[:50]}")
+            return None
+
         # Check relevance
         if not self._is_relevant(text_content, title):
             return None
-        
+
         # Extract links
         links = self._extract_links(soup, url)
         
@@ -107,22 +125,54 @@ class PageProcessor:
         
         return soup.get_text(separator=' ', strip=True)
     
-    def _is_relevant(self, content: str, title: str) -> bool:
+    def _is_access_denied_page(self, content: str, title: str) -> bool:
         """
-        Check if page content is relevant to immigration/visas.
-        
+        Check if page is an access denied/bot blocked page.
+
         Args:
             content: Page text content
             title: Page title
-            
+
+        Returns:
+            True if page appears to be blocked/access denied
+        """
+        title_lower = title.lower()
+        check_text = (title + ' ' + content[:2000]).lower()
+
+        # Title-based strong indicators (immediate block)
+        title_block_patterns = [
+            'access denied', 'forbidden', '403', 'blocked',
+            'error', 'not allowed', 'unauthorized',
+        ]
+        if any(pattern in title_lower for pattern in title_block_patterns):
+            return True
+
+        # Count how many indicators are present in full text
+        matches = sum(1 for ind in ACCESS_DENIED_INDICATORS if ind in check_text)
+
+        # Strong indicators that definitely mean blocked
+        strong_indicators = ['cloudflare', 'ray id', 'captcha', 'verify you are human', 'ddos protection']
+        has_strong_indicator = any(ind in check_text for ind in strong_indicators)
+
+        # Return True if we have 2+ indicators OR any strong indicator
+        return matches >= 2 or has_strong_indicator
+
+    def _is_relevant(self, content: str, title: str) -> bool:
+        """
+        Check if page content is relevant to immigration/visas.
+
+        Args:
+            content: Page text content
+            title: Page title
+
         Returns:
             True if relevant
         """
         keywords = self.config.keywords
-        
+
         # Combine title and first 1000 chars of content
         text_to_check = (title + ' ' + content[:1000]).lower()
-        
+
         # Check if any keyword appears
         return any(keyword.lower() in text_to_check for keyword in keywords)
     

@@ -1,3 +1,24 @@
+# =============================================================================
+# GLOBAL CONFIGURATION - BOOTSTRAP ONLY
+# =============================================================================
+# This file contains DEFAULT VALUES used to populate MySQL on first run.
+# After bootstrap, MySQL is the source of truth for all editable settings.
+#
+# CONFIGURATION PRIORITY:
+#   1. .env file (HIGHEST) - API keys, secrets, MySQL connection
+#   2. MySQL database (RUNTIME) - User-edited settings via UI
+#   3. This YAML file (LOWEST) - Bootstrap defaults only
+#
+# To modify settings:
+#   - Use the Web UI (Settings page, Config page)
+#   - Changes are saved to MySQL
+#   - This file is NOT re-read after initial bootstrap
+#
+# To reset to defaults:
+#   - Use Settings page > "Reset to Defaults" button
+#   - This will repopulate MySQL from this YAML
+# =============================================================================
+
 # Global Configuration
 
 project:

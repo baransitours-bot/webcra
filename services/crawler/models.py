@@ -35,9 +35,14 @@ class CrawlJob:
     job_id: str
     country: str
     seed_urls: List[str]
+    session_id: Optional[str] = None
+    session_name: Optional[str] = None
     status: JobStatus = JobStatus.PENDING
     max_pages: int = 50
     max_depth: int = 3
+    crawler_mode: str = "browser"
+    delay: float = 2.0
+    timeout: int = 30000
     pages_crawled: int = 0
     pages_saved: int = 0
     current_url: Optional[str] = None
@@ -55,8 +60,12 @@ class CrawlRequest(BaseModel):
     """
     country: str = Field(..., min_length=1, description="Country name to crawl")
     seed_urls: List[str] = Field(..., min_length=1, description="Starting URLs for the crawl")
+    session_name: Optional[str] = Field(default=None, description="Optional name for the crawl session")
     max_pages: int = Field(default=50, ge=1, le=500, description="Maximum pages to crawl")
     max_depth: int = Field(default=3, ge=1, le=10, description="Maximum crawl depth")
+    crawler_mode: str = Field(default="browser", description="Crawler mode: 'browser' or 'simple'")
+    delay: float = Field(default=2.0, ge=0.0, description="Delay between requests in seconds")
+    timeout: int = Field(default=30000, ge=1000, description="Page load timeout in milliseconds")
 
 
 class CrawlResponse(BaseModel):
@@ -66,6 +75,7 @@ class CrawlResponse(BaseModel):
     Returns the job ID and initial status after job creation.
     """
     job_id: str = Field(..., description="Unique identifier for the crawl job")
+    session_id: Optional[str] = Field(default=None, description="Session ID created for this job")
     status: str = Field(..., description="Current job status")
     message: str = Field(..., description="Human-readable status message")
 
@@ -77,6 +87,7 @@ class JobStatusResponse(BaseModel):
     Provides complete status information including progress metrics.
     """
     job_id: str = Field(..., description="Unique identifier for the crawl job")
+    session_id: Optional[str] = Field(default=None, description="Session ID linked to this job")
     country: str = Field(..., description="Country being crawled")
     status: str = Field(..., description="Current job status")
     pages_crawled: int = Field(default=0, description="Number of pages crawled so far")
@@ -99,6 +110,7 @@ class JobStatusResponse(BaseModel):
         
         return cls(
             job_id=job.job_id,
+            session_id=job.session_id,
             country=job.country,
             status=job.status.value,
             pages_crawled=job.pages_crawled,

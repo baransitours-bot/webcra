@@ -1,3 +1,15 @@
+# =============================================================================
+# DOCUMENT PROCESSOR CONFIGURATION - BOOTSTRAP ONLY
+# =============================================================================
+# This file contains DEFAULT VALUES used to populate the database on first run.
+# After bootstrap, the DATABASE is the source of truth for all editable settings.
+#
+# CONFIGURATION PRIORITY:
+#   1. .env file (HIGHEST)
+#   2. Database (RUNTIME)
+#   3. This YAML file (LOWEST) - Bootstrap defaults only
+# =============================================================================
+
 # Document Processor Configuration
 
 # Upload settings

@@ -6,16 +6,19 @@ Central control panel for data collection and API management
 import streamlit as st
 import requests
 import sys
-import asyncio
+import warnings
 from datetime import datetime
 
 from shared.config_manager import get_config
 from shared.database import Database
 from shared.production_utils import handle_errors, check_service_health, format_number
 
-# Fix for Python 3.13 + Playwright on Windows
+# Suppress asyncio deprecation warnings for Playwright compatibility on Windows Python 3.13+
 if sys.platform == 'win32' and sys.version_info >= (3, 13):
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    import asyncio
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DeprecationWarning, message=".*asyncio.*")
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 st.set_page_config(
     page_title="Immigration Data Pool",
@@ -83,10 +86,10 @@ st.markdown("---")
 col1, col2, col3, col4 = st.columns(4)
 
 # Crawler Service Status
-crawler_running = check_service_health("http://localhost:8001", "Crawler Service")
+crawler_running = check_service_health("http://localhost:8065", "Crawler Service")
 with col1:
     if crawler_running:
-        st.success("🕷️ **Crawler Service**\n\n✅ Running on :8001")
+        st.success("🕷️ **Crawler Service**\n\n✅ Running on :8065")
     else:
         st.error("🕷️ **Crawler Service**\n\n❌ Not Running")
 
@@ -125,23 +128,23 @@ st.subheader("⚡ Quick Actions")
 col1, col2, col3, col4, col5 = st.columns(5)
 
 with col1:
-    if st.button("🕷️ Crawl Web", use_container_width=True, disabled=not crawler_running):
+    if st.button("🕷️ Crawl Web", width="stretch", disabled=not crawler_running):
         st.switch_page("pages/1_🕷️_Crawler.py")
 
 with col2:
-    if st.button("📄 Upload Files", use_container_width=True):
+    if st.button("📄 Upload Files", width="stretch"):
         st.switch_page("pages/8_📄_Manual_Upload.py")
 
 with col3:
-    if st.button("📊 Classify Data", use_container_width=True, disabled=not api_key_configured):
+    if st.button("📊 Classify Data", width="stretch", disabled=not api_key_configured):
         st.switch_page("pages/2_📊_Classifier.py")
 
 with col4:
-    if st.button("🔑 API Keys", use_container_width=True):
+    if st.button("🔑 API Keys", width="stretch"):
         st.switch_page("pages/4_🔑_API_Keys.py")
 
 with col5:
-    if st.button("📖 API Docs", use_container_width=True, disabled=not api_status):
+    if st.button("📖 API Docs", width="stretch", disabled=not api_status):
         st.markdown("[Open Docs](http://localhost:8001/docs)")
 
 # ============ DATA OVERVIEW ============
@@ -253,7 +256,7 @@ with st.expander("How to Start Services", expanded=False):
 
     with col1:
         st.markdown("""
-        **Crawler Service (Port 8002)**
+        **Crawler Service (Port 8065)**
         ```bash
         # Windows
         start-crawler-service.bat

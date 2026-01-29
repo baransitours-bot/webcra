@@ -199,10 +199,10 @@ def main():
         """Check if crawler service is running"""
         import requests
         try:
-            response = requests.get("http://localhost:8002/health", timeout=2)
+            response = requests.get("http://localhost:8065/health", timeout=2)
             return response.status_code == 200
         except:
-            tester.warn("Crawler service not running on port 8002")
+            tester.warn("Crawler service not running on port 8065")
             return False
 
     def test_data_api():

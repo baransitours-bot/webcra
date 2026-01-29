@@ -67,7 +67,10 @@ class BrowserConfig:
             'user_agent',
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         )
-        
+
+        # Browser type: chromium, firefox, or webkit
+        self.browser_type = browser_config.get('browser_type', 'chromium')
+
         # Store full config for access to crawling settings
         self._full_config = config
     
@@ -104,6 +107,83 @@ class BrowserConfig:
     def exclude_patterns(self) -> List[str]:
         """URL patterns to exclude."""
         return self._full_config.get('exclude_patterns', [])
+
+    @property
+    def stealth_mode(self) -> bool:
+        """Enable stealth mode for anti-bot bypass."""
+        return self._full_config.get('browser', {}).get('stealth_mode', True)
+
+    @property
+    def disable_resource_blocking_for_stealth(self) -> bool:
+        """Disable resource blocking when stealth mode is active."""
+        return self._full_config.get('browser', {}).get('disable_resource_blocking_for_stealth', False)
+
+    @property
+    def extended_wait_for_challenges(self) -> int:
+        """Extra wait time in ms when bot challenge is detected."""
+        return self._full_config.get('browser', {}).get('extended_wait_for_challenges', 5000)
+
+    @property
+    def proxy_enabled(self) -> bool:
+        """Whether proxy is enabled."""
+        proxy_config = self._full_config.get('browser', {}).get('proxy', {})
+        return proxy_config.get('enabled', False)
+
+    @property
+    def proxy_config(self) -> dict:
+        """
+        Get proxy configuration for Playwright.
+
+        Returns dict with: server, username (optional), password (optional)
+        """
+        proxy = self._full_config.get('browser', {}).get('proxy', {})
+        if not proxy.get('enabled', False):
+            return None
+
+        server = proxy.get('server', '')
+        if not server:
+            return None
+
+        config = {'server': server}
+
+        # Add auth if provided
+        username = proxy.get('username', '')
+        password = proxy.get('password', '')
+        if username:
+            config['username'] = username
+        if password:
+            config['password'] = password
+
+        return config
+
+
+# Stealth HTTP headers to mimic real browser requests
+STEALTH_HEADERS = {
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'Upgrade-Insecure-Requests': '1',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none',
+    'Sec-Fetch-User': '?1',
+}
+
+
+def get_stealth_headers(referer: str = None) -> dict:
+    """
+    Get stealth HTTP headers to mimic real browser requests.
+
+    Args:
+        referer: Optional referer URL to include
+
+    Returns:
+        Dictionary of HTTP headers
+    """
+    headers = STEALTH_HEADERS.copy()
+    if referer:
+        headers['Referer'] = referer
+    return headers
 
 
 def get_browser_launch_args() -> List[str]:
@@ -145,4 +225,13 @@ def get_browser_launch_args() -> List[str]:
         # Note: --single-process removed - causes browser crashes on some sites
         '--disable-features=TranslateUI',
         '--disable-features=site-per-process',
+
+        # Stealth args for anti-bot bypass
+        '--disable-webgl',
+        '--disable-webgl2',
+        '--disable-webrtc',
+        '--disable-automation',
+        '--disable-infobars',
+        '--window-size=1920,1080',
+        '--start-maximized',
     ]

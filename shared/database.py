@@ -114,12 +114,53 @@ class Database:
                     title VARCHAR(500),
                     content LONGTEXT,
                     metadata JSON,
+                    session_id VARCHAR(36),
                     crawled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     version INT DEFAULT 1,
                     is_latest BOOLEAN DEFAULT TRUE,
                     UNIQUE KEY unique_url_version (url(500), version),
                     INDEX idx_crawled_url (url(500), is_latest),
-                    INDEX idx_crawled_country (country, is_latest)
+                    INDEX idx_crawled_country (country, is_latest),
+                    INDEX idx_session (session_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """))
+
+            # Crawl Sessions
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS crawl_sessions (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    session_id VARCHAR(36) UNIQUE NOT NULL,
+                    session_name VARCHAR(200) NOT NULL,
+                    country VARCHAR(100),
+                    config JSON,
+                    pages_crawled INT DEFAULT 0,
+                    status ENUM('pending', 'running', 'completed', 'failed', 'cancelled') DEFAULT 'pending',
+                    started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    completed_at TIMESTAMP NULL,
+                    metadata JSON,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """))
+
+            # Classification Buckets (for grouping results)
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS classification_buckets (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    bucket_id VARCHAR(36) UNIQUE NOT NULL,
+                    bucket_name VARCHAR(200) NOT NULL,
+                    classification_type VARCHAR(100),
+                    schema_template_id VARCHAR(100),
+                    source_crawl_session_id VARCHAR(36),
+                    description TEXT,
+                    config JSON,
+                    status ENUM('pending', 'running', 'completed', 'failed') DEFAULT 'pending',
+                    pages_processed INT DEFAULT 0,
+                    items_extracted INT DEFAULT 0,
+                    errors INT DEFAULT 0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    started_at TIMESTAMP NULL,
+                    completed_at TIMESTAMP NULL,
+                    INDEX idx_source_session (source_crawl_session_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             """))
 
@@ -229,17 +270,64 @@ class Database:
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             """))
 
-            # Settings
+            # Settings (unified config storage)
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS settings (
                     `key` VARCHAR(100) PRIMARY KEY,
                     value TEXT NOT NULL,
                     type VARCHAR(50) NOT NULL,
                     category VARCHAR(50),
+                    scope ENUM('application', 'service') DEFAULT 'application',
+                    service_name VARCHAR(50) DEFAULT NULL,
                     description TEXT,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                    is_editable BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    INDEX idx_settings_category (category),
+                    INDEX idx_settings_scope (scope, service_name)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             """))
+
+            # Settings audit log
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS settings_audit (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    setting_key VARCHAR(100) NOT NULL,
+                    old_value TEXT,
+                    new_value TEXT,
+                    changed_by VARCHAR(100) DEFAULT 'system',
+                    change_reason VARCHAR(255),
+                    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_audit_key (setting_key),
+                    INDEX idx_audit_time (changed_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """))
+
+            # Add scope column if it doesn't exist (for existing databases)
+            try:
+                conn.execute(text("""
+                    ALTER TABLE settings ADD COLUMN scope ENUM('application', 'service') DEFAULT 'application'
+                """))
+            except:
+                pass
+            try:
+                conn.execute(text("""
+                    ALTER TABLE settings ADD COLUMN service_name VARCHAR(50) DEFAULT NULL
+                """))
+            except:
+                pass
+            try:
+                conn.execute(text("""
+                    ALTER TABLE settings ADD COLUMN is_editable BOOLEAN DEFAULT TRUE
+                """))
+            except:
+                pass
+            try:
+                conn.execute(text("""
+                    ALTER TABLE settings ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                """))
+            except:
+                pass
 
             # Insert default settings if empty
             result = conn.execute(text("SELECT COUNT(*) as count FROM settings"))
@@ -282,8 +370,8 @@ class Database:
     # ============ CRAWLED PAGES ============
 
     def save_crawled_page(self, url: str, country: str, title: str,
-                         content: str, metadata: Dict) -> int:
-        """Save crawled page with automatic versioning"""
+                         content: str, metadata: Dict, session_id: Optional[str] = None) -> int:
+        """Save crawled page with automatic versioning and optional session link"""
         with self.get_connection() as conn:
             # Get max version
             result = conn.execute(text("""
@@ -300,11 +388,12 @@ class Database:
 
             # Insert new version
             result = conn.execute(text("""
-                INSERT INTO crawled_pages (url, country, title, content, metadata, version, is_latest)
-                VALUES (:url, :country, :title, :content, :metadata, :version, TRUE)
+                INSERT INTO crawled_pages (url, country, title, content, metadata, session_id, version, is_latest)
+                VALUES (:url, :country, :title, :content, :metadata, :session_id, :version, TRUE)
             """), {
                 'url': url, 'country': country, 'title': title,
-                'content': content, 'metadata': json.dumps(metadata), 'version': new_version
+                'content': content, 'metadata': json.dumps(metadata), 
+                'session_id': session_id, 'version': new_version
             })
 
             return result.lastrowid
@@ -330,6 +419,23 @@ class Database:
         """Get crawled pages as CrawledPage model objects"""
         rows = self.get_latest_pages(country)
         return load_pages_from_rows(rows)
+
+    def get_page_by_id(self, page_id: int) -> Optional[Dict]:
+        """Get a specific page by its ID"""
+        with self.get_connection() as conn:
+            result = conn.execute(text("""
+                SELECT * FROM crawled_pages WHERE id = :id
+            """), {'id': page_id})
+            row = result.fetchone()
+            if row:
+                data = dict(row._mapping)
+                if data.get('metadata') and isinstance(data['metadata'], str):
+                    try:
+                        data['metadata'] = json.loads(data['metadata'])
+                    except:
+                        pass
+                return data
+            return None
 
     def get_page_history(self, url: str) -> List[Dict]:
         """Get all versions of a specific URL"""
@@ -745,6 +851,53 @@ class Database:
 
             return {row[0]: row[1] for row in result.fetchall()}
 
+    # ============ CUSTOM LLM MODELS ============
+
+    def get_custom_llm_models(self, provider: str = None) -> List[Dict[str, str]]:
+        """Get custom LLM models, optionally filtered by provider"""
+        with self.get_connection() as conn:
+            if provider:
+                result = conn.execute(text("""
+                    SELECT `key`, value FROM settings 
+                    WHERE category = 'llm_models' AND `key` LIKE :pattern
+                    ORDER BY value
+                """), {'pattern': f'{provider}:%'})
+            else:
+                result = conn.execute(text("""
+                    SELECT `key`, value FROM settings 
+                    WHERE category = 'llm_models'
+                    ORDER BY value
+                """))
+            
+            models = []
+            for row in result.fetchall():
+                key_parts = row[0].split(':', 1)
+                models.append({
+                    'provider': key_parts[0] if len(key_parts) > 1 else 'openrouter',
+                    'model_id': row[1],
+                    'display_name': row[1]
+                })
+            return models
+
+    def add_custom_llm_model(self, provider: str, model_id: str):
+        """Add a custom LLM model"""
+        key = f"{provider}:{model_id}"
+        self.set_setting(
+            key=key,
+            value=model_id,
+            type_='string',
+            category='llm_models',
+            description=f'Custom {provider} model'
+        )
+
+    def remove_custom_llm_model(self, provider: str, model_id: str):
+        """Remove a custom LLM model"""
+        key = f"{provider}:{model_id}"
+        with self.get_connection() as conn:
+            conn.execute(text(
+                "DELETE FROM settings WHERE `key` = :key AND category = 'llm_models'"
+            ), {'key': key})
+
     # ============ UNCLASSIFIED PAGES ============
 
     def get_unclassified_pages(self, country: Optional[str] = None) -> List[CrawledPage]:
@@ -779,3 +932,511 @@ class Database:
     def close(self):
         """Close database connections"""
         self._engine.dispose()
+
+    # ============ FLEXIBLE CLASSIFICATION SYSTEM ============
+
+    def get_classified_data(
+        self,
+        classification_type: str = None,
+        schema_template_id: str = None,
+        bucket_id: str = None,
+        country: str = None,
+        is_latest: bool = True,
+        limit: int = None,
+        offset: int = 0
+    ) -> List[Dict]:
+        """
+        Get classified data with flexible filtering.
+        
+        Args:
+            classification_type: Filter by type (visa, general_content, etc.)
+            schema_template_id: Filter by template
+            bucket_id: Filter by classification bucket
+            country: Filter by country
+            is_latest: If True, only return latest versions
+            limit: Max results
+            offset: Offset for pagination
+            
+        Returns:
+            List of classified data records
+        """
+        with self.get_connection() as conn:
+            query = "SELECT * FROM classified_data WHERE 1=1"
+            params = {}
+            
+            if classification_type:
+                query += " AND classification_type = :classification_type"
+                params['classification_type'] = classification_type
+            if schema_template_id:
+                query += " AND schema_template_id = :schema_template_id"
+                params['schema_template_id'] = schema_template_id
+            if bucket_id:
+                # Robust bucket identifier resolution with collation handling:
+                # Cross-references the provided ID (could be UUID or Internal Integer ID)
+                # against both identifier columns in the mapping table.
+                # Explicit COLLATE handles potential mix of utf8mb4_unicode_ci and utf8mb4_0900_ai_ci.
+                query += """ AND (
+                    bucket_id = :bucket_id COLLATE utf8mb4_unicode_ci
+                    OR bucket_id IN (
+                        SELECT CAST(id AS CHAR) COLLATE utf8mb4_unicode_ci FROM classification_buckets 
+                        WHERE bucket_id = :bucket_id COLLATE utf8mb4_unicode_ci
+                    )
+                    OR bucket_id IN (
+                        SELECT bucket_id FROM classification_buckets 
+                        WHERE CAST(id AS CHAR) = :bucket_id COLLATE utf8mb4_unicode_ci
+                    )
+                )"""
+                params['bucket_id'] = str(bucket_id)
+            if country:
+                query += " AND country = :country"
+                params['country'] = country
+            if is_latest:
+                query += " AND is_latest = TRUE"
+            
+            query += " ORDER BY created_at DESC"
+            
+            if limit:
+                query += f" LIMIT {limit}"
+            if offset:
+                query += f" OFFSET {offset}"
+            
+            result = conn.execute(text(query), params)
+            rows = [dict(row._mapping) for row in result.fetchall()]
+            
+            # Parse JSON fields
+            for row in rows:
+                for field in ['data', 'validation_errors']:
+                    if row.get(field) and isinstance(row[field], str):
+                        try:
+                            row[field] = json.loads(row[field])
+                        except json.JSONDecodeError:
+                            pass
+            
+            return rows
+
+    def save_classified_data(
+        self,
+        classification_type: str,
+        schema_template_id: str,
+        data: Dict,
+        title: str = "",
+        country: str = "",
+        bucket_id: str = None,
+        source_page_id: int = None,
+        validation_status: str = "pending",
+        validation_errors: List = None
+    ) -> int:
+        """
+        Save classified data to the unified table.
+        
+        Args:
+            classification_type: Type of classification
+            schema_template_id: Template used
+            data: The extracted data as JSON
+            title: Title for easy searching
+            country: Country for filtering
+            bucket_id: Classification bucket ID
+            source_page_id: Source page ID
+            validation_status: valid, invalid, or pending
+            validation_errors: List of validation errors
+            
+        Returns:
+            ID of the new record
+        """
+        with self.get_connection() as conn:
+            # Check for existing record with same type, title, country
+            result = conn.execute(text("""
+                SELECT MAX(version) as max_version FROM classified_data
+                WHERE classification_type = :classification_type 
+                AND title = :title AND country = :country
+            """), {
+                'classification_type': classification_type,
+                'title': title,
+                'country': country
+            })
+            row = result.fetchone()
+            new_version = (row[0] or 0) + 1
+            
+            # Mark old versions as not latest
+            if new_version > 1:
+                conn.execute(text("""
+                    UPDATE classified_data SET is_latest = FALSE
+                    WHERE classification_type = :classification_type 
+                    AND title = :title AND country = :country
+                """), {
+                    'classification_type': classification_type,
+                    'title': title,
+                    'country': country
+                })
+            
+            # Insert new record
+            result = conn.execute(text("""
+                INSERT INTO classified_data 
+                (classification_type, schema_template_id, data, bucket_id, source_page_id,
+                 title, country, version, is_latest, validation_status, validation_errors)
+                VALUES (:classification_type, :schema_template_id, :data, :bucket_id, :source_page_id,
+                        :title, :country, :version, TRUE, :validation_status, :validation_errors)
+            """), {
+                'classification_type': classification_type,
+                'schema_template_id': schema_template_id,
+                'data': json.dumps(data),
+                'bucket_id': bucket_id,
+                'source_page_id': source_page_id,
+                'title': title,
+                'country': country,
+                'version': new_version,
+                'validation_status': validation_status,
+                'validation_errors': json.dumps(validation_errors or [])
+            })
+            
+            return result.lastrowid
+
+    def get_classification_buckets(
+        self,
+        classification_type: str = None,
+        status: str = None,
+        limit: int = None
+    ) -> List[Dict]:
+        """Get classification buckets with optional filtering"""
+        with self.get_connection() as conn:
+            query = "SELECT * FROM classification_buckets WHERE 1=1"
+            params = {}
+            
+            if classification_type:
+                query += " AND classification_type = :classification_type"
+                params['classification_type'] = classification_type
+            if status:
+                query += " AND status = :status"
+                params['status'] = status
+            
+            query += " ORDER BY created_at DESC"
+            
+            if limit:
+                query += f" LIMIT {limit}"
+            
+            result = conn.execute(text(query), params)
+            return [dict(row._mapping) for row in result.fetchall()]
+    
+    def get_classification_types(self, include_inactive: bool = False) -> List['ClassificationType']:
+        """Get all classification types"""
+        from shared.models import ClassificationType
+        
+        with self.get_connection() as conn:
+            query = "SELECT * FROM classification_types"
+            if not include_inactive:
+                query += " WHERE is_active = TRUE"
+            query += " ORDER BY type_name"
+            
+            result = conn.execute(text(query))
+            rows = [dict(row._mapping) for row in result.fetchall()]
+            
+            return [ClassificationType.from_db_row(row) for row in rows]
+
+    def create_classification_bucket(
+        self,
+        bucket_name: str,
+        classification_type: str = None,
+        schema_template_id: str = None,
+        description: str = "",
+        config: Dict = None
+    ) -> str:
+        """
+        Create a new classification bucket.
+        
+        Returns:
+            bucket_id (UUID)
+        """
+        import uuid
+        bucket_id = str(uuid.uuid4())
+        
+        with self.get_connection() as conn:
+            conn.execute(text("""
+                INSERT INTO classification_buckets 
+                (bucket_id, bucket_name, classification_type, schema_template_id, description, config, status)
+                VALUES (:bucket_id, :bucket_name, :classification_type, :schema_template_id, :description, :config, 'pending')
+            """), {
+                'bucket_id': bucket_id,
+                'bucket_name': bucket_name,
+                'classification_type': classification_type,
+                'schema_template_id': schema_template_id,
+                'description': description,
+                'config': json.dumps(config or {})
+            })
+        
+        return bucket_id
+
+    def update_classification_bucket(
+        self,
+        bucket_id: str,
+        status: str = None,
+        pages_processed: int = None,
+        items_extracted: int = None,
+        errors: int = None
+    ):
+        """Update a classification bucket"""
+        with self.get_connection() as conn:
+            updates = []
+            params = {'bucket_id': bucket_id}
+            
+            if status is not None:
+                updates.append("status = :status")
+                params['status'] = status
+                if status == 'running':
+                    updates.append("started_at = CURRENT_TIMESTAMP")
+                elif status in ('completed', 'failed'):
+                    updates.append("completed_at = CURRENT_TIMESTAMP")
+            if pages_processed is not None:
+                updates.append("pages_processed = :pages_processed")
+                params['pages_processed'] = pages_processed
+            if items_extracted is not None:
+                updates.append("items_extracted = :items_extracted")
+                params['items_extracted'] = items_extracted
+            if errors is not None:
+                updates.append("errors = :errors")
+                params['errors'] = errors
+            
+            if updates:
+                conn.execute(text(f"""
+                    UPDATE classification_buckets 
+                    SET {', '.join(updates)}
+                    WHERE bucket_id = :bucket_id
+                """), params)
+
+    def get_crawl_sessions(
+        self,
+        country: str = None,
+        status: str = None,
+        limit: int = None
+    ) -> List[Dict]:
+        """Get crawl sessions with optional filtering"""
+        with self.get_connection() as conn:
+            query = "SELECT * FROM crawl_sessions WHERE 1=1"
+            params = {}
+            
+            if country:
+                query += " AND country = :country"
+                params['country'] = country
+            if status:
+                query += " AND status = :status"
+                params['status'] = status
+            
+            query += " ORDER BY created_at DESC"
+            
+            if limit:
+                query += f" LIMIT {limit}"
+            
+            result = conn.execute(text(query), params)
+            rows = [dict(row._mapping) for row in result.fetchall()]
+            
+            # Parse JSON fields
+            for row in rows:
+                if row.get('config') and isinstance(row['config'], str):
+                    try:
+                        row['config'] = json.loads(row['config'])
+                    except json.JSONDecodeError:
+                        pass
+            
+            return rows
+
+    def get_sessions(self, country: str = None, status: str = None, limit: int = None) -> List[Dict]:
+        """Alias for get_crawl_sessions for backward compatibility/consistency"""
+        sessions = self.get_crawl_sessions(country, status, limit)
+        
+        # Add pages_count to each session for UI display
+        with self.get_connection() as conn:
+            for session in sessions:
+                result = conn.execute(text("""
+                    SELECT COUNT(*) FROM crawled_pages 
+                    WHERE session_id = :session_id AND is_latest = TRUE
+                """), {'session_id': session['session_id']})
+                session['pages_count'] = result.fetchone()[0]
+                
+        return sessions
+
+    def create_crawl_session(
+        self,
+        session_name: str,
+        country: str = "",
+        config: Dict = None
+    ) -> str:
+        """
+        Create a new crawl session.
+        
+        Returns:
+            session_id (UUID)
+        """
+        import uuid
+        session_id = str(uuid.uuid4())
+        
+        with self.get_connection() as conn:
+            conn.execute(text("""
+                INSERT INTO crawl_sessions 
+                (session_id, session_name, country, config, status)
+                VALUES (:session_id, :session_name, :country, :config, 'pending')
+            """), {
+                'session_id': session_id,
+                'session_name': session_name,
+                'country': country,
+                'config': json.dumps(config or {})
+            })
+        
+        return session_id
+
+    def update_crawl_session(
+        self,
+        session_id: str,
+        status: str = None,
+        pages_crawled: int = None
+    ):
+        """Update a crawl session"""
+        with self.get_connection() as conn:
+            updates = []
+            params = {'session_id': session_id}
+            
+            if status is not None:
+                updates.append("status = :status")
+                params['status'] = status
+                if status == 'running':
+                    updates.append("started_at = CURRENT_TIMESTAMP")
+                elif status in ('completed', 'failed'):
+                    updates.append("completed_at = CURRENT_TIMESTAMP")
+            if pages_crawled is not None:
+                updates.append("pages_crawled = :pages_crawled")
+                params['pages_crawled'] = pages_crawled
+            
+            if updates:
+                conn.execute(text(f"""
+                    UPDATE crawl_sessions 
+                    SET {', '.join(updates)}
+                    WHERE session_id = :session_id
+                """), params)
+
+    def update_crawl_session_status(self, session_id: str, status: str):
+        """Alias for update_crawl_session for status only"""
+        self.update_crawl_session(session_id, status=status)
+
+    def get_session_stats(self, session_id: str) -> Dict:
+        """Get statistics for a specific session"""
+        with self.get_connection() as conn:
+            # Get session info
+            result = conn.execute(text("""
+                SELECT * FROM crawl_sessions WHERE session_id = :session_id
+            """), {'session_id': session_id})
+            session = result.fetchone()
+            
+            if not session:
+                return {}
+            
+            # Get page count
+            result = conn.execute(text("""
+                SELECT COUNT(*) FROM crawled_pages 
+                WHERE session_id = :session_id AND is_latest = TRUE
+            """), {'session_id': session_id})
+            pages_count = result.fetchone()[0]
+            
+            return {
+                'session_id': session_id,
+                'name': session[2],
+                'status': session[6],
+                'pages_count': pages_count,
+                'started_at': session[7],
+                'completed_at': session[8]
+            }
+
+    def get_pages_by_session(self, session_id: str) -> List[Dict]:
+        """Get all pages from a specific crawl session"""
+        with self.get_connection() as conn:
+            result = conn.execute(text("""
+                SELECT * FROM crawled_pages 
+                WHERE session_id = :session_id AND is_latest = TRUE
+                ORDER BY crawled_at DESC
+            """), {'session_id': session_id})
+            
+            return [dict(row._mapping) for row in result.fetchall()]
+
+    def get_flexible_stats(self) -> Dict:
+        """Get statistics for the flexible classification system"""
+        with self.get_connection() as conn:
+            stats = {}
+            
+            # Classification types
+            result = conn.execute(text(
+                "SELECT COUNT(*) FROM classification_types WHERE is_active = TRUE"))
+            stats['classification_types'] = result.fetchone()[0]
+            
+            # Schema templates
+            result = conn.execute(text(
+                "SELECT COUNT(*) FROM classification_schema_templates WHERE is_active = TRUE"))
+            stats['schema_templates'] = result.fetchone()[0]
+            
+            # Classified data by type
+            result = conn.execute(text("""
+                SELECT classification_type, COUNT(*) as count 
+                FROM classified_data WHERE is_latest = TRUE
+                GROUP BY classification_type
+            """))
+            stats['classified_data_by_type'] = {row[0]: row[1] for row in result.fetchall()}
+            
+            # Total classified data
+            result = conn.execute(text(
+                "SELECT COUNT(*) FROM classified_data WHERE is_latest = TRUE"))
+            stats['total_classified_data'] = result.fetchone()[0]
+            
+            # Classification buckets
+            result = conn.execute(text("SELECT COUNT(*) FROM classification_buckets"))
+            stats['classification_buckets'] = result.fetchone()[0]
+            
+            # Crawl sessions
+            result = conn.execute(text("SELECT COUNT(*) FROM crawl_sessions"))
+            stats['crawl_sessions'] = result.fetchone()[0]
+            
+            return stats
+
+    def delete_crawl_session(self, session_id: str) -> int:
+        """Delete a crawl session and unlink pages."""
+        with self.get_connection() as conn:
+            # First, check if session exists
+            result = conn.execute(text("SELECT id FROM crawl_sessions WHERE session_id = :session_id"), {'session_id': session_id})
+            if not result.fetchone():
+                return 0
+            
+            # Unlink pages (set session_id to NULL)
+            conn.execute(text("UPDATE crawled_pages SET session_id = NULL WHERE session_id = :session_id"), {'session_id': session_id})
+            
+            # Delete session
+            conn.execute(text("DELETE FROM crawl_sessions WHERE session_id = :session_id"), {'session_id': session_id})
+            return 1
+
+    def delete_classification_bucket(self, bucket_id: str) -> int:
+        """Delete a classification bucket and its items."""
+        with self.get_connection() as conn:
+            # Robust item deletion with collation handling
+            conn.execute(text("""
+                DELETE FROM classified_data 
+                WHERE bucket_id = :bucket_id COLLATE utf8mb4_unicode_ci
+                OR bucket_id IN (
+                    SELECT CAST(id AS CHAR) COLLATE utf8mb4_unicode_ci FROM classification_buckets 
+                    WHERE bucket_id = :bucket_id COLLATE utf8mb4_unicode_ci
+                )
+                OR bucket_id IN (
+                    SELECT bucket_id FROM classification_buckets 
+                    WHERE CAST(id AS CHAR) = :bucket_id COLLATE utf8mb4_unicode_ci
+                )
+            """), {'bucket_id': str(bucket_id)})
+            
+            # Delete bucket tracking record
+            result = conn.execute(text("""
+                DELETE FROM classification_buckets 
+                WHERE bucket_id = :bucket_id COLLATE utf8mb4_unicode_ci
+                OR CAST(id AS CHAR) = :bucket_id COLLATE utf8mb4_unicode_ci
+            """), {'bucket_id': str(bucket_id)})
+            
+            return result.rowcount
+
+    def delete_classified_data_by_type(self, classification_type: str) -> int:
+        """Delete all classified data of a specific type."""
+        with self.get_connection() as conn:
+            result = conn.execute(text(
+                "DELETE FROM classified_data WHERE classification_type = :type"
+            ), {'type': classification_type})
+            return result.rowcount

@@ -18,7 +18,7 @@ from shared.production_utils import handle_errors, format_number
 st.set_page_config(
     page_title="Manual Upload - Data Pool",
     page_icon="📄",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("📄 Manual Document Upload")
@@ -80,7 +80,7 @@ with tab1:
                 st.text(f"{i}. {file.name} ({file_size_mb:.2f} MB)")
 
         # Process button
-        if st.button("🚀 Upload and Process Files", type="primary", use_container_width=True):
+        if st.button("🚀 Upload and Process Files", type="primary", width="stretch"):
             # Progress indicators
             progress_bar = st.progress(0)
             status_text = st.empty()
@@ -251,10 +251,10 @@ with tab1:
 
                     col1, col2 = st.columns(2)
                     with col1:
-                        if st.button("📊 Go to Classifier", use_container_width=True):
+                        if st.button("📊 Go to Classifier", width="stretch"):
                             st.switch_page("pages/2_📊_Classifier.py")
                     with col2:
-                        if st.button("💾 Go to Database", use_container_width=True):
+                        if st.button("💾 Go to Database", width="stretch"):
                             st.switch_page("pages/3_💾_Database.py")
 
     else:
@@ -320,7 +320,7 @@ with tab2:
                     "Size (MB)": f"{stats['size_mb']:.2f}"
                 })
 
-            st.dataframe(country_data, use_container_width=True, hide_index=True)
+            st.dataframe(country_data, width="stretch", hide_index=True)
 
         # By Format
         if upload_stats.get('by_format'):
@@ -333,7 +333,7 @@ with tab2:
                     "Size (MB)": f"{stats['size_mb']:.2f}"
                 })
 
-            st.dataframe(format_data, use_container_width=True, hide_index=True)
+            st.dataframe(format_data, width="stretch", hide_index=True)
 
         # Cleanup option
         st.markdown("---")
@@ -484,11 +484,11 @@ with st.sidebar:
 
     st.markdown("### 🔗 Quick Links")
 
-    if st.button("📊 Classifier", use_container_width=True):
+    if st.button("📊 Classifier", width="stretch"):
         st.switch_page("pages/2_📊_Classifier.py")
 
-    if st.button("💾 Database", use_container_width=True):
+    if st.button("💾 Database", width="stretch"):
         st.switch_page("pages/3_💾_Database.py")
 
-    if st.button("🕷️ Crawler", use_container_width=True):
+    if st.button("🕷️ Crawler", width="stretch"):
         st.switch_page("pages/1_🕷️_Crawler.py")

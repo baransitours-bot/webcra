@@ -1,6 +1,6 @@
 """
 Centralized Configuration System
-All services get configuration from database via ConfigManager
+All services get configuration from MySQL database via ConfigManager
 YAML files are ONLY used as defaults on first run
 """
 
@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 from typing import Dict, Any, Optional
 import yaml
-import sqlite3
 from shared.config_manager import ConfigManager
 
 

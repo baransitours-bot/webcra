@@ -8,6 +8,7 @@ Runs independently of Streamlit to avoid event loop conflicts with Playwright.
 """
 
 import threading
+import concurrent.futures
 from contextlib import asynccontextmanager
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException, status
@@ -25,6 +26,7 @@ from shared.logger import setup_logger
 
 
 # Global instances
+MAX_CONCURRENT_JOBS = 2
 job_manager = JobManager()
 _repository: Optional[CrawlerRepository] = None
 _crawler_config: Optional[dict] = None
@@ -93,42 +95,59 @@ def _process_jobs_worker():
     """
     Background worker that processes jobs from the queue.
     
-    Runs in a separate thread and processes jobs sequentially.
+    Runs in a separate thread and processes jobs in parallel using ThreadPoolExecutor.
     
-    **Requirements: 3.2** - Process jobs from the queue sequentially
+    **Requirements: 3.2** - Process jobs from the queue
     **Requirements: 3.3** - Log errors and continue processing other jobs
     """
-    _logger.info("Job processing worker started")
+    _logger.info(f"Job processing worker started (Max concurrent: {MAX_CONCURRENT_JOBS})")
     
-    while not _stop_processing.is_set():
-        try:
-            # Get next pending job
-            job = job_manager.get_next_pending_job()
-            
-            if job is None:
-                # No pending jobs, wait a bit before checking again
-                _stop_processing.wait(timeout=1.0)
-                continue
-            
-            _logger.info(f"Processing job {job.job_id} for {job.country}")
-            
-            # Process the job
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_JOBS) as executor:
+        futures = set()
+        
+        while not _stop_processing.is_set():
             try:
-                config = get_crawler_config()
-                repository = get_repository()
+                # Clean up completed futures
+                done = {f for f in futures if f.done()}
+                futures.difference_update(done)
                 
-                result = job_manager.process_job_sync(job, config, repository)
+                # If we are at capacity, wait for a job to finish
+                if len(futures) >= MAX_CONCURRENT_JOBS:
+                    done_futures, _ = concurrent.futures.wait(
+                        futures, 
+                        return_when=concurrent.futures.FIRST_COMPLETED,
+                        timeout=1.0
+                    )
+                    futures.difference_update(done_futures)
+                    continue
+
+                # Get next pending job
+                job = job_manager.get_next_pending_job()
                 
-                _logger.info(f"Job {job.job_id} completed: {result.get('pages_saved', 0)} pages saved")
+                if job is None:
+                    # No pending jobs
+                    _stop_processing.wait(timeout=1.0)
+                    continue
+                
+                _logger.info(f"Submitting job {job.job_id} (Session: {job.session_id}) for {job.country}")
+                
+                # Define wrapper to run job
+                def run_job(j):
+                    try:
+                        cfg = get_crawler_config()
+                        repo = get_repository()
+                        res = job_manager.process_job_sync(j, cfg, repo)
+                        _logger.info(f"Job {j.job_id} completed: {res.get('pages_saved', 0)} pages saved")
+                    except Exception as e:
+                        _logger.error(f"Error processing job {j.job_id}: {e}")
+
+                # Submit job
+                future = executor.submit(run_job, job)
+                futures.add(future)
                 
             except Exception as e:
-                _logger.error(f"Error processing job {job.job_id}: {e}")
-                # Job status is already updated to FAILED by process_job_sync
-                
-        except Exception as e:
-            _logger.error(f"Error in job processing worker: {e}")
-            # Continue processing other jobs
-            _stop_processing.wait(timeout=1.0)
+                _logger.error(f"Error in job processing worker: {e}")
+                _stop_processing.wait(timeout=1.0)
     
     _logger.info("Job processing worker stopped")
 
@@ -244,11 +263,20 @@ async def start_crawl(request: CrawlRequest):
             country=request.country,
             seed_urls=request.seed_urls,
             max_pages=request.max_pages,
-            max_depth=request.max_depth
+            max_depth=request.max_depth,
+            session_name=request.session_name,
+            crawler_mode=request.crawler_mode,
+            delay=request.delay,
+            timeout=request.timeout
         )
+        
+        # Get session_id from the job
+        job = job_manager.get_job(job_id)
+        session_id = job.session_id if job else None
         
         return CrawlResponse(
             job_id=job_id,
+            session_id=session_id,
             status=JobStatus.PENDING.value,
             message=f"Crawl job queued for {request.country}"
         )

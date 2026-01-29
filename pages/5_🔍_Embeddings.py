@@ -20,7 +20,7 @@ from shared.logger import setup_logger
 st.set_page_config(
     page_title="Embeddings Management",
     page_icon="🔍",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("🔍 Embeddings Management")

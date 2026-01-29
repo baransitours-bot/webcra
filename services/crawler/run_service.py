@@ -91,7 +91,7 @@ def parse_args():
     parser.add_argument(
         "--port",
         type=int,
-        default=8001,
+        default=8065,
         help="Port to listen on"
     )
     

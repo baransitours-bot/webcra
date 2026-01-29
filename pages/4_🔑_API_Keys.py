@@ -14,7 +14,7 @@ from services.data_api.auth import APIKeyManager, hash_api_key
 st.set_page_config(
     page_title="API Keys - Data Pool",
     page_icon="🔑",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("🔑 API Keys Management")
@@ -277,7 +277,7 @@ with tab3:
                 "Last Used": format_datetime(key.get('last_used'))
             })
 
-        st.dataframe(table_data, use_container_width=True, hide_index=True)
+        st.dataframe(table_data, width="stretch", hide_index=True)
 
     st.markdown("---")
 

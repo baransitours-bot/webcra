@@ -17,6 +17,7 @@ Usage:
 
 from dataclasses import dataclass, field, asdict
 from typing import List, Dict, Optional
+from datetime import datetime
 import json
 
 
@@ -99,7 +100,7 @@ class Visa:
             'source_urls': self.source_urls,
             'language': self.language,
             'version': self.version,
-            'created_at': self.created_at
+            'created_at': _serialize_datetime(self.created_at)
         }
 
     def validate(self) -> List[str]:
@@ -308,7 +309,7 @@ class GeneralContent:
             'source_url': self.source_url,
             'metadata': self.metadata,
             'version': self.version,
-            'created_at': self.created_at
+            'created_at': _serialize_datetime(self.created_at)
         }
 
     def validate(self) -> List[str]:
@@ -405,6 +406,7 @@ class CrawledPage:
     title: str = ""
     content: str = ""
     metadata: Dict = field(default_factory=dict)
+    session_id: Optional[str] = None
 
     # Database fields
     id: Optional[int] = None
@@ -445,9 +447,23 @@ class CrawledPage:
             title=title,
             content=row.get('content', ''),
             metadata=metadata,
+            session_id=row.get('session_id'),
             crawled_at=row.get('crawled_at'),
             version=row.get('version', 1)
         )
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization"""
+        return {
+            'id': self.id,
+            'url': self.url,
+            'country': self.country,
+            'title': self.title,
+            'content': self.content,
+            'metadata': self.metadata,
+            'crawled_at': _serialize_datetime(self.crawled_at),
+            'version': self.version
+        }
 
     def validate(self) -> List[str]:
         """
@@ -466,8 +482,10 @@ class CrawledPage:
             errors.append("country is required and cannot be empty")
 
         # URL format validation (basic)
-        if self.url and not (self.url.startswith('http://') or self.url.startswith('https://')):
-            errors.append(f"url must start with http:// or https://, got '{self.url}'")
+        if self.url and not (self.url.startswith('http://') or
+                              self.url.startswith('https://') or
+                              self.url.startswith('manual_upload://')):
+            errors.append(f"url must start with http://, https://, or manual_upload://, got '{self.url}'")
 
         # Metadata validation
         if self.metadata and not isinstance(self.metadata, dict):
@@ -613,6 +631,25 @@ class MatchResult:
 
 # ============ HELPER FUNCTIONS ============
 
+def _serialize_datetime(value):
+    """
+    Convert datetime to ISO format string for JSON serialization.
+
+    Args:
+        value: Any value (datetime, str, or None)
+
+    Returns:
+        ISO format string or None
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
 def load_visas_from_rows(rows: List[dict]) -> List[Visa]:
     """
     Convert database rows to Visa objects.
@@ -654,3 +691,458 @@ def load_pages_from_rows(rows: List[dict]) -> List[CrawledPage]:
             continue
     
     return pages
+
+
+# ============ FLEXIBLE CLASSIFICATION MODELS ============
+
+@dataclass
+class SchemaTemplate:
+    """
+    A reusable schema template for data extraction.
+    
+    Defines the structure of data to be extracted from pages.
+    Multiple templates can exist for the same classification type,
+    allowing for different levels of detail (basic, standard, comprehensive).
+    """
+    template_id: str
+    template_name: str
+    version: str
+    classification_type: str
+    schema_definition: Dict  # JSON schema defining fields
+    
+    description: str = ""
+    fields_description: Dict = field(default_factory=dict)
+    is_active: bool = True
+    created_by: str = ""
+    
+    # Database fields
+    id: Optional[int] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    
+    @classmethod
+    def from_db_row(cls, row: dict) -> 'SchemaTemplate':
+        """Create from database row"""
+        def parse_json(value, default):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value) if value else default
+                except json.JSONDecodeError:
+                    return default
+            return value if value else default
+        
+        return cls(
+            id=row.get('id'),
+            template_id=row.get('template_id', ''),
+            template_name=row.get('template_name', ''),
+            version=row.get('version', '1.0'),
+            classification_type=row.get('classification_type', ''),
+            schema_definition=parse_json(row.get('schema_definition'), {}),
+            description=row.get('description', ''),
+            fields_description=parse_json(row.get('fields_description'), {}),
+            is_active=row.get('is_active', True),
+            created_by=row.get('created_by', ''),
+            created_at=row.get('created_at'),
+            updated_at=row.get('updated_at')
+        )
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary"""
+        return {
+            'id': self.id,
+            'template_id': self.template_id,
+            'template_name': self.template_name,
+            'version': self.version,
+            'classification_type': self.classification_type,
+            'schema_definition': self.schema_definition,
+            'description': self.description,
+            'fields_description': self.fields_description,
+            'is_active': self.is_active,
+            'created_by': self.created_by,
+            'created_at': _serialize_datetime(self.created_at),
+            'updated_at': _serialize_datetime(self.updated_at)
+        }
+    
+    def get_required_fields(self) -> List[str]:
+        """Get list of required field names"""
+        required = []
+        for field_name, field_def in self.schema_definition.items():
+            if isinstance(field_def, dict) and field_def.get('required', False):
+                required.append(field_name)
+        return required
+    
+    def get_field_type(self, field_name: str) -> str:
+        """Get the type of a field"""
+        field_def = self.schema_definition.get(field_name, {})
+        if isinstance(field_def, dict):
+            return field_def.get('type', 'string')
+        return 'string'
+    
+    def validate_data(self, data: Dict) -> tuple:
+        """
+        Validate data against this schema template.
+        
+        Returns:
+            (is_valid: bool, errors: List[str])
+        """
+        errors = []
+        
+        # Check required fields
+        for field_name in self.get_required_fields():
+            if field_name not in data or not data[field_name]:
+                errors.append(f"Required field '{field_name}' is missing or empty")
+        
+        # Check field types
+        for field_name, value in data.items():
+            if field_name not in self.schema_definition:
+                continue  # Allow extra fields
+            
+            expected_type = self.get_field_type(field_name)
+            
+            if value is None:
+                continue  # Allow null values for non-required fields
+            
+            # Type validation
+            if expected_type == 'string' and not isinstance(value, str):
+                errors.append(f"Field '{field_name}' should be string, got {type(value).__name__}")
+            elif expected_type == 'integer' and not isinstance(value, int):
+                errors.append(f"Field '{field_name}' should be integer, got {type(value).__name__}")
+            elif expected_type == 'number' and not isinstance(value, (int, float)):
+                errors.append(f"Field '{field_name}' should be number, got {type(value).__name__}")
+            elif expected_type == 'array' and not isinstance(value, list):
+                errors.append(f"Field '{field_name}' should be array, got {type(value).__name__}")
+            elif expected_type == 'object' and not isinstance(value, dict):
+                errors.append(f"Field '{field_name}' should be object, got {type(value).__name__}")
+            elif expected_type == 'boolean' and not isinstance(value, bool):
+                errors.append(f"Field '{field_name}' should be boolean, got {type(value).__name__}")
+        
+        return len(errors) == 0, errors
+
+
+@dataclass
+class ClassificationType:
+    """
+    A classification type (e.g., visa, general_content, job_posting).
+    
+    Users can define custom types without code changes.
+    """
+    type_id: str
+    type_name: str
+    
+    default_template_id: str = ""
+    description: str = ""
+    icon: str = "📄"
+    color: str = "#808080"
+    is_active: bool = True
+    is_system: bool = False  # System types can't be deleted
+    metadata: Dict = field(default_factory=dict)
+    
+    # Database fields
+    id: Optional[int] = None
+    created_at: Optional[str] = None
+    
+    @classmethod
+    def from_db_row(cls, row: dict) -> 'ClassificationType':
+        """Create from database row"""
+        def parse_json(value, default):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value) if value else default
+                except json.JSONDecodeError:
+                    return default
+            return value if value else default
+        
+        return cls(
+            id=row.get('id'),
+            type_id=row.get('type_id', ''),
+            type_name=row.get('type_name', ''),
+            default_template_id=row.get('default_template_id', ''),
+            description=row.get('description', ''),
+            icon=row.get('icon', '📄'),
+            color=row.get('color', '#808080'),
+            is_active=row.get('is_active', True),
+            is_system=row.get('is_system', False),
+            metadata=parse_json(row.get('metadata'), {}),
+            created_at=row.get('created_at')
+        )
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary"""
+        return {
+            'id': self.id,
+            'type_id': self.type_id,
+            'type_name': self.type_name,
+            'default_template_id': self.default_template_id,
+            'description': self.description,
+            'icon': self.icon,
+            'color': self.color,
+            'is_active': self.is_active,
+            'is_system': self.is_system,
+            'metadata': self.metadata,
+            'created_at': _serialize_datetime(self.created_at)
+        }
+
+
+@dataclass
+class ClassifiedData:
+    """
+    Unified storage for all classified data.
+    
+    Replaces separate visas and general_content tables with
+    a single flexible structure that stores data as JSON
+    conforming to a schema template.
+    """
+    classification_type: str
+    schema_template_id: str
+    data: Dict  # The actual extracted data
+    
+    # Lineage
+    bucket_id: str = ""
+    source_page_id: Optional[int] = None
+    
+    # Denormalized fields for filtering
+    title: str = ""
+    country: str = ""
+    
+    # Versioning
+    version: int = 1
+    is_latest: bool = True
+    
+    # Validation
+    validation_status: str = "pending"  # valid, invalid, pending
+    validation_errors: List[str] = field(default_factory=list)
+    
+    # Database fields
+    id: Optional[int] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    
+    @classmethod
+    def from_db_row(cls, row: dict) -> 'ClassifiedData':
+        """Create from database row"""
+        def parse_json(value, default):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value) if value else default
+                except json.JSONDecodeError:
+                    return default
+            return value if value else default
+        
+        return cls(
+            id=row.get('id'),
+            classification_type=row.get('classification_type', ''),
+            schema_template_id=row.get('schema_template_id', ''),
+            data=parse_json(row.get('data'), {}),
+            bucket_id=row.get('bucket_id', ''),
+            source_page_id=row.get('source_page_id'),
+            title=row.get('title', ''),
+            country=row.get('country', ''),
+            version=row.get('version', 1),
+            is_latest=row.get('is_latest', True),
+            validation_status=row.get('validation_status', 'pending'),
+            validation_errors=parse_json(row.get('validation_errors'), []),
+            created_at=row.get('created_at'),
+            updated_at=row.get('updated_at')
+        )
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary"""
+        return {
+            'id': self.id,
+            'classification_type': self.classification_type,
+            'schema_template_id': self.schema_template_id,
+            'data': self.data,
+            'bucket_id': self.bucket_id,
+            'source_page_id': self.source_page_id,
+            'title': self.title,
+            'country': self.country,
+            'version': self.version,
+            'is_latest': self.is_latest,
+            'validation_status': self.validation_status,
+            'validation_errors': self.validation_errors,
+            'created_at': _serialize_datetime(self.created_at),
+            'updated_at': _serialize_datetime(self.updated_at)
+        }
+    
+    def get_field(self, field_name: str, default=None):
+        """Get a field from the data JSON"""
+        return self.data.get(field_name, default)
+    
+    def to_legacy_visa(self) -> Optional[Visa]:
+        """Convert to legacy Visa model (for backward compatibility)"""
+        if self.classification_type != 'visa':
+            return None
+        
+        return Visa(
+            id=self.id,
+            visa_type=self.data.get('visa_type', ''),
+            country=self.data.get('country', self.country),
+            category=self.data.get('category', ''),
+            requirements=self.data.get('requirements', {}),
+            fees=self.data.get('fees', {}),
+            processing_time=self.data.get('processing_time', ''),
+            documents_required=self.data.get('documents_required', []),
+            source_urls=self.data.get('source_urls', []),
+            version=self.version,
+            created_at=self.created_at
+        )
+    
+    def to_legacy_general_content(self) -> Optional[GeneralContent]:
+        """Convert to legacy GeneralContent model (for backward compatibility)"""
+        if self.classification_type != 'general_content':
+            return None
+        
+        return GeneralContent(
+            id=self.id,
+            country=self.data.get('country', self.country),
+            title=self.data.get('title', self.title),
+            content_type=self.data.get('content_type', ''),
+            summary=self.data.get('summary', ''),
+            key_points=self.data.get('key_points', []),
+            content=self.data.get('content', ''),
+            application_links=self.data.get('application_links', []),
+            source_url=self.data.get('source_url', ''),
+            metadata=self.data.get('metadata', {}),
+            version=self.version,
+            created_at=self.created_at
+        )
+
+
+@dataclass
+class ClassificationBucket:
+    """
+    A classification run/batch grouping results together.
+    
+    Tracks a single classification operation with its configuration
+    and results.
+    """
+    bucket_id: str
+    bucket_name: str
+    
+    # Classification info
+    classification_type: str = ""
+    schema_template_id: str = ""
+    
+    description: str = ""
+    config: Dict = field(default_factory=dict)
+    
+    # Status
+    status: str = "pending"  # pending, running, completed, failed
+    
+    # Stats
+    pages_processed: int = 0
+    items_extracted: int = 0
+    errors: int = 0
+    
+    # Database fields
+    id: Optional[int] = None
+    created_at: Optional[str] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    
+    @classmethod
+    def from_db_row(cls, row: dict) -> 'ClassificationBucket':
+        """Create from database row"""
+        def parse_json(value, default):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value) if value else default
+                except json.JSONDecodeError:
+                    return default
+            return value if value else default
+        
+        return cls(
+            id=row.get('id'),
+            bucket_id=row.get('bucket_id', ''),
+            bucket_name=row.get('bucket_name', ''),
+            classification_type=row.get('classification_type', ''),
+            schema_template_id=row.get('schema_template_id', ''),
+            description=row.get('description', ''),
+            config=parse_json(row.get('config'), {}),
+            status=row.get('status', 'pending'),
+            pages_processed=row.get('pages_processed', 0),
+            items_extracted=row.get('items_extracted', 0),
+            errors=row.get('errors', 0),
+            created_at=row.get('created_at'),
+            started_at=row.get('started_at'),
+            completed_at=row.get('completed_at')
+        )
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary"""
+        return {
+            'id': self.id,
+            'bucket_id': self.bucket_id,
+            'bucket_name': self.bucket_name,
+            'classification_type': self.classification_type,
+            'schema_template_id': self.schema_template_id,
+            'description': self.description,
+            'config': self.config,
+            'status': self.status,
+            'pages_processed': self.pages_processed,
+            'items_extracted': self.items_extracted,
+            'errors': self.errors,
+            'created_at': _serialize_datetime(self.created_at),
+            'started_at': _serialize_datetime(self.started_at),
+            'completed_at': _serialize_datetime(self.completed_at)
+        }
+
+
+@dataclass
+class CrawlSession:
+    """
+    A crawling session grouping related crawled pages.
+    """
+    session_id: str
+    session_name: str
+    
+    country: str = ""
+    config: Dict = field(default_factory=dict)
+    
+    pages_crawled: int = 0
+    status: str = "pending"  # pending, running, completed, failed
+    
+    # Database fields
+    id: Optional[int] = None
+    created_at: Optional[str] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    
+    @classmethod
+    def from_db_row(cls, row: dict) -> 'CrawlSession':
+        """Create from database row"""
+        def parse_json(value, default):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value) if value else default
+                except json.JSONDecodeError:
+                    return default
+            return value if value else default
+        
+        return cls(
+            id=row.get('id'),
+            session_id=row.get('session_id', ''),
+            session_name=row.get('session_name', ''),
+            country=row.get('country', ''),
+            config=parse_json(row.get('config'), {}),
+            pages_crawled=row.get('pages_crawled', 0),
+            status=row.get('status', 'pending'),
+            created_at=row.get('created_at'),
+            started_at=row.get('started_at'),
+            completed_at=row.get('completed_at')
+        )
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary"""
+        return {
+            'id': self.id,
+            'session_id': self.session_id,
+            'session_name': self.session_name,
+            'country': self.country,
+            'config': self.config,
+            'pages_crawled': self.pages_crawled,
+            'status': self.status,
+            'created_at': _serialize_datetime(self.created_at),
+            'started_at': _serialize_datetime(self.started_at),
+            'completed_at': _serialize_datetime(self.completed_at)
+        }

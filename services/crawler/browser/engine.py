@@ -164,13 +164,15 @@ class BrowserCrawlerEngine:
         """Get the initialization error message if initialization failed."""
         return self._initialization_error
     
-    def crawl_country(self, country_name: str, seed_urls: List[str]) -> Dict:
+    def crawl_country(self, country_name: str, seed_urls: List[str], session_id: Optional[str] = None, progress_callback=None) -> Dict:
         """
         Crawl a country's immigration website.
         
         Args:
             country_name: Country to crawl
             seed_urls: Starting URLs
+            session_id: Optional UUID of crawl session
+            progress_callback: Optional callback(pages_crawled, pages_saved, current_url)
             
         Returns:
             Crawl statistics dictionary with keys:
@@ -219,7 +221,7 @@ class BrowserCrawlerEngine:
         
         try:
             # Run the crawl
-            result = self._crawler.crawl_country(country_name, seed_urls)
+            result = self._crawler.crawl_country(country_name, seed_urls, session_id=session_id, progress_callback=progress_callback)
             
             # Log statistics
             self._log_crawl_statistics(country_name, result)

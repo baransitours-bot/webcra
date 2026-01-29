@@ -24,6 +24,7 @@ from services.crawler.client import (
     CrawlerClient, 
     CrawlerClientError, 
     ConnectionFailedError,
+    JobNotFoundError,
     JobStatus
 )
 from shared.service_config import get_service_config
@@ -88,10 +89,10 @@ class RunTab:
     """Handles crawler execution UI with service client support"""
 
     # Default crawler service URL
-    DEFAULT_SERVICE_URL = "http://localhost:8001"
+    DEFAULT_SERVICE_URL = "http://localhost:8065"
 
     @staticmethod
-    def render(config: dict):
+    def render(config: dict, service_available: bool = False):
         """Render run tab"""
         st.subheader("▶️ Run Crawler")
 
@@ -120,7 +121,7 @@ class RunTab:
         st.markdown("#### 🔧 Execution Mode")
         
         # Check if service is available
-        service_available = RunTab._check_service_available()
+        # service_available = RunTab._check_service_available()
         
         # Apply mode selection logic
         # **Requirements: 3.1, 3.2, 3.3**
@@ -164,7 +165,7 @@ class RunTab:
         if st.button(
             "▶️ Start Crawling", 
             type="primary", 
-            use_container_width=True,
+            width="stretch",
             disabled=not can_start
         ):
             if execution_mode == 'service':
@@ -273,11 +274,16 @@ class RunTab:
             
             logger.add_info(f"Starting crawl for {len(countries_to_crawl)} countries...")
             
+            # SESSION TRACKING: Get session name from config
+            session_name = config.get('session_name', 'Untitled Session')
+            logger.add_info(f"📦 Session Name: {session_name}")
+            
             # Track jobs
             job_ids = []
-            total_countries = len(countries_to_crawl)
+            total_countries = len(countries_to_crawl) 
             total_pages_saved = 0
             errors_encountered = []
+            session_id = None
             
             # Start jobs for each country
             for i, country_data in enumerate(countries_to_crawl):
@@ -292,10 +298,19 @@ class RunTab:
                         country=country_name,
                         seed_urls=seed_urls,
                         max_pages=config['max_pages'],
-                        max_depth=config['max_depth']
+                        max_depth=config['max_depth'],
+                        session_name=session_name,  # NEW: Pass session name
+                        crawler_mode=config.get('crawler_mode', 'browser'),
+                        delay=config.get('request_delay', 2.0),
+                        timeout=config.get('page_timeout', 30000)
                     )
                     job_ids.append((country_name, job_id))
                     logger.add_success(f"Job started: {job_id}")
+                    
+                    # Store session ID from the first job (they all share the same session name)
+                    # The service will assign the same session ID if the name matches a recently created one,
+                    # or it will return the session ID in the response if we updated the API.
+                    # For now, we'll get it from the job status later.
                     
                 except CrawlerClientError as e:
                     logger.add_error(f"Failed to start job for {country_name}: {e.message}")
@@ -320,6 +335,12 @@ class RunTab:
                     try:
                         status = client.get_status(job_id)
                         
+                        # SESSION TRACKING: Capture and display session ID
+                        if not session_id and status.session_id:
+                            session_id = status.session_id
+                            logger.add_info(f"🆔 Session ID: {session_id}")
+                            st.info(f"📊 Tracking Session: **{session_name}** (`{session_id}`)")
+
                         # Update progress display
                         progress_msg = f"{country_name}: {status.status}"
                         if status.is_running:
@@ -348,6 +369,11 @@ class RunTab:
                             elif status.is_cancelled:
                                 logger.add_warning(f"⚠ {country_name}: Job cancelled")
                     
+                    except JobNotFoundError as e:
+                        logger.add_error(f"Job lost for {country_name} (server restart?): {e.message}")
+                        errors_encountered.append((country_name, "Job lost - server likely restarted"))
+                        completed_jobs.add(job_id)
+
                     except CrawlerClientError as e:
                         logger.add_error(f"Error checking status for {country_name}: {e.message}")
                 
@@ -475,6 +501,16 @@ class RunTab:
             logger.add_info(f"Max depth: {config['max_depth']}")
             logger.add_info(f"Request delay: {config['request_delay']}s")
 
+            # SESSION TRACKING: Create session for direct crawl
+            session_name = config.get('session_name', 'Untitled Direct Session')
+            logger.add_info(f"📦 Session Name: {session_name}")
+            
+            from shared.database import Database
+            db = Database()
+            session_id = db.create_crawl_session(session_name)
+            logger.add_info(f"🆔 Session ID: {session_id}")
+            st.info(f"📊 Tracking Session: **{session_name}** (`{session_id}`)")
+
             # Load countries from centralized config
             config_loader = get_service_config()
             all_countries = config_loader.get_countries()
@@ -548,10 +584,14 @@ class RunTab:
             # Crawl with progress
             results = controller.crawl_with_progress(
                 countries_to_crawl,
+                session_id=session_id,  # NEW: Pass session ID
                 on_start=on_start,
                 on_complete=on_complete,
                 on_error=on_error
             )
+
+            # Update session status when done
+            db.update_crawl_session_status(session_id, "completed")
 
             # Final summary
             logger.add_info(f"\n{'='*50}")
@@ -575,12 +615,16 @@ class RunTab:
             # Handle browser-specific errors with user-friendly display
             ui_logger.error(f"Browser crawler error: {e.message}")
             RunTab._display_browser_error(e, logger)
+            if 'session_id' in locals():
+                db.update_crawl_session_status(session_id, "failed")
             
         except Exception as e:
             # Handle unexpected errors
             error_str = str(e) if str(e) else f"{type(e).__name__}: {repr(e)}"
             ui_logger.error(f"Crawling failed with unexpected error: {error_str}")
             logger.add_error(f"Crawling failed: {error_str}")
+            if 'session_id' in locals():
+                db.update_crawl_session_status(session_id, "failed")
             
             # Check for threading-related errors in the message
             if 'thread' in error_str.lower() or 'cannot switch' in error_str.lower():

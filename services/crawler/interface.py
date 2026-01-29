@@ -168,13 +168,14 @@ class CrawlerService:
         
         return mode_lower
 
-    def crawl_country(self, country_name: str, seed_urls: List[str]) -> Dict:
+    def crawl_country(self, country_name: str, seed_urls: List[str], session_id: Optional[str] = None) -> Dict:
         """
         Crawl a single country.
 
         Args:
             country_name: Country to crawl
             seed_urls: Starting URLs
+            session_id: Optional session ID to associate with saved pages
 
         Returns:
             Crawl statistics dictionary with keys:
@@ -191,7 +192,7 @@ class CrawlerService:
             # Use browser engine with context manager for proper resource management
             try:
                 with BrowserCrawlerEngine(self.config, self.repo) as browser_engine:
-                    return browser_engine.crawl_country(country_name, seed_urls)
+                    return browser_engine.crawl_country(country_name, seed_urls, session_id=session_id)
             except BrowserCrawlerError:
                 # Re-raise BrowserCrawlerError as-is (already has clear message)
                 raise
@@ -202,7 +203,19 @@ class CrawlerService:
                 raise _convert_to_browser_error(e, f"while crawling {country_name}")
         else:
             # Use simple HTTP engine
-            return self.engine.crawl_country(country_name, seed_urls)
+            return self.engine.crawl_country(country_name, seed_urls, session_id=session_id)
+
+    def get_statistics(self) -> Dict:
+        """Get overall crawling statistics"""
+        return self.repo.get_stats()
+
+    def get_session_stats(self, session_id: str) -> Dict:
+        """Get statistics for a specific session"""
+        return self.repo.get_session_stats(session_id)
+
+    def get_sessions(self, limit: int = 50) -> List[Dict]:
+        """Get list of recent crawl sessions"""
+        return self.repo.get_sessions(limit=limit)
 
     def crawl_all_countries(self) -> List[Dict]:
         """
@@ -336,6 +349,7 @@ class CrawlerController:
     def crawl_with_progress(
         self,
         countries: List[Dict],
+        session_id: Optional[str] = None,
         on_start: Optional[Callable] = None,
         on_page: Optional[Callable] = None,
         on_complete: Optional[Callable] = None,
@@ -346,6 +360,7 @@ class CrawlerController:
 
         Args:
             countries: List of {name, seed_urls}
+            session_id: Optional session ID to associate with saved pages
             on_start: Called when starting a country
             on_page: Called after each page (page_num, total, title)
             on_complete: Called when country complete
@@ -369,7 +384,8 @@ class CrawlerController:
                 # Crawl
                 result = self.service.crawl_country(
                     country['name'],
-                    country['seed_urls']
+                    country['seed_urls'],
+                    session_id=session_id
                 )
 
                 # Notify complete

@@ -4,12 +4,20 @@ Immigration Platform - Main Entry Point
 """
 
 import sys
-import yaml
+
 
 def load_config():
-    """Load global configuration"""
-    with open('config.yaml', 'r') as f:
-        return yaml.safe_load(f)
+    """Load global configuration from ConfigManager (Database > YAML)"""
+    from shared.config_manager import get_config
+    config = get_config()
+    return {
+        'project': {
+            'name': config.get('app.name', 'Immigration Platform'),
+            'version': config.get('app.version', '1.0.0')
+        },
+        'countries': config.get_countries(),
+        'keywords': config.get_list_config('keywords', [])
+    }
 
 def show_help():
     """Display help message"""

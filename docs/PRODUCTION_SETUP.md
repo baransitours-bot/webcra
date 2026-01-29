@@ -339,7 +339,7 @@ data = response.json()
 
 ```bash
 # Crawler Service
-curl http://localhost:8002/health
+curl http://localhost:8065/health
 
 # Data API
 curl http://localhost:8001/health

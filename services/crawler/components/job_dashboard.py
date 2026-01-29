@@ -46,7 +46,7 @@ class JobDashboard:
     **Requirements: 4.3** - Show progress for each job
     """
     
-    DEFAULT_SERVICE_URL = "http://localhost:8001"
+    DEFAULT_SERVICE_URL = "http://localhost:8065"
     
     # Status display configuration
     STATUS_ICONS = {

@@ -13,7 +13,7 @@ sys.path.insert(0, str(project_root))
 st.set_page_config(
     page_title="Test Upload - Debug",
     page_icon="🧪",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("🧪 Test Upload & Debug")

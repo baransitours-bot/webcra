@@ -58,9 +58,10 @@ class JobStatus:
     pages_saved: int
     current_url: Optional[str]
     progress_percent: float
-    started_at: Optional[str]
-    completed_at: Optional[str]
-    error: Optional[str]
+    session_id: Optional[str] = None  # NEW: Session tracking
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    error: Optional[str] = None
     
     @classmethod
     def from_response(cls, response: Dict[str, Any]) -> "JobStatus":
@@ -73,6 +74,7 @@ class JobStatus:
             pages_saved=response.get("pages_saved", 0),
             current_url=response.get("current_url"),
             progress_percent=response.get("progress_percent", 0.0),
+            session_id=response.get("session_id"), # Capture session ID
             started_at=response.get("started_at"),
             completed_at=response.get("completed_at"),
             error=response.get("error")
@@ -120,7 +122,7 @@ class CrawlerClient:
     **Requirements: 2.2** - Poll status endpoint for progress
     """
     
-    DEFAULT_BASE_URL = "http://localhost:8001"
+    DEFAULT_BASE_URL = "http://localhost:8065"
     DEFAULT_TIMEOUT = 30  # seconds
     DEFAULT_RETRY_COUNT = 3
     DEFAULT_RETRY_DELAY = 1.0  # seconds
@@ -229,7 +231,11 @@ class CrawlerClient:
         country: str, 
         seed_urls: List[str],
         max_pages: int = 50,
-        max_depth: int = 3
+        max_depth: int = 3,
+        session_name: Optional[str] = None,
+        crawler_mode: str = "browser",
+        delay: float = 2.0,
+        timeout: int = 30000
     ) -> str:
         """
         Start a new crawl job.
@@ -239,6 +245,10 @@ class CrawlerClient:
             seed_urls: List of starting URLs
             max_pages: Maximum pages to crawl (default: 50)
             max_depth: Maximum crawl depth (default: 3)
+            session_name: Optional name for the crawl session
+            crawler_mode: Crawler mode ('browser' or 'simple')
+            delay: Request delay in seconds
+            timeout: Page timeout in milliseconds
             
         Returns:
             Job ID for tracking the crawl
@@ -253,7 +263,11 @@ class CrawlerClient:
             "country": country,
             "seed_urls": seed_urls,
             "max_pages": max_pages,
-            "max_depth": max_depth
+            "max_depth": max_depth,
+            "session_name": session_name,
+            "crawler_mode": crawler_mode,
+            "delay": delay,
+            "timeout": timeout
         }
         
         response = self._make_request("POST", "/crawl", json=payload)

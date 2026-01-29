@@ -4,9 +4,9 @@ Tests complete user journeys through the immigration platform
 """
 
 import json
-import yaml
 from pathlib import Path
 from shared.database import Database
+from shared.service_config import get_service_config
 
 def test_new_user_journey():
     """
@@ -75,8 +75,9 @@ def test_new_user_journey():
 
     from services.matcher.ranker import VisaRanker
 
-    with open('services/matcher/config.yaml', 'r') as f:
-        matcher_config = yaml.safe_load(f)
+    # Load config via ConfigManager
+    service_config = get_service_config()
+    matcher_config = service_config.get_matcher_config()
 
     ranker = VisaRanker(matcher_config)
 
@@ -107,8 +108,8 @@ def test_new_user_journey():
 
     from services.assistant.retriever import ContextRetriever
 
-    with open('services/assistant/config.yaml', 'r') as f:
-        assistant_config = yaml.safe_load(f)
+    # Load assistant config via ConfigManager
+    assistant_config = service_config.get_assistant_config()
 
     retriever = ContextRetriever(assistant_config)
 
@@ -193,8 +194,9 @@ def test_country_specific_workflow():
 
     from services.matcher.ranker import VisaRanker
 
-    with open('services/matcher/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Load config via ConfigManager
+    service_config = get_service_config()
+    config = service_config.get_matcher_config()
 
     ranker = VisaRanker(config)
     matches = ranker.rank_visas_for_country(user_profile, target_country, country_visas)
@@ -246,8 +248,9 @@ def test_comparison_workflow():
 
     from services.matcher.ranker import VisaRanker
 
-    with open('services/matcher/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Load config via ConfigManager
+    service_config = get_service_config()
+    config = service_config.get_matcher_config()
 
     ranker = VisaRanker(config)
 

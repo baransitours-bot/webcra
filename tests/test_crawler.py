@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.abspath('.'))
 
 from services.crawler.spider import ImmigrationCrawler
 from shared.database import DataStore
-import yaml
+from shared.service_config import get_service_config
 
 def test_crawler_components():
     """Test individual crawler components"""
@@ -16,9 +16,9 @@ def test_crawler_components():
     print("Testing Crawler Components...")
     print("=" * 60)
 
-    # Load config
-    with open('services/crawler/config.yaml', 'r') as f:
-        config = yaml.safe_load(f)
+    # Load config via ConfigManager
+    service_config = get_service_config()
+    config = service_config.get_crawler_config()
 
     # Create crawler instance
     countries = [{'name': 'TestCountry', 'seed_urls': ['http://example.com']}]

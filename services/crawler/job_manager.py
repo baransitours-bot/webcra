@@ -33,7 +33,11 @@ class JobManager:
         self._lock = threading.Lock()
     
     def create_job(self, country: str, seed_urls: List[str], 
-                   max_pages: int = 50, max_depth: int = 3) -> str:
+                   max_pages: int = 50, max_depth: int = 3,
+                   session_name: Optional[str] = None,
+                   crawler_mode: str = "browser",
+                   delay: float = 2.0,
+                   timeout: int = 30000) -> str:
         """
         Create a new crawl job and add it to the queue.
         
@@ -42,18 +46,49 @@ class JobManager:
             seed_urls: Starting URLs for the crawl
             max_pages: Maximum pages to crawl (default 50)
             max_depth: Maximum crawl depth (default 3)
+            session_name: Optional name for the crawl session
+            crawler_mode: Crawler mode ('browser' or 'simple')
+            delay: Request delay in seconds
+            timeout: Page timeout in milliseconds
             
         Returns:
             Unique job ID string
         """
         job_id = str(uuid.uuid4())
         
+        # Create crawl session in database
+        from shared.database import Database
+        db = Database()
+        
+        # Auto-generate session name if not provided
+        if not session_name:
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            session_name = f"{country.title()}_Crawl_{timestamp}"
+            
+        session_id = db.create_crawl_session(
+            session_name=session_name,
+            country=country,
+            config={
+                'max_pages': max_pages,
+                'max_depth': max_depth,
+                'seed_urls': seed_urls,
+                'mode': crawler_mode,
+                'delay': delay,
+                'timeout': timeout
+            }
+        )
+        
         job = CrawlJob(
             job_id=job_id,
             country=country,
             seed_urls=seed_urls,
+            session_id=session_id,
+            session_name=session_name,
             max_pages=max_pages,
             max_depth=max_depth,
+            crawler_mode=crawler_mode,
+            delay=delay,
+            timeout=timeout,
             status=JobStatus.PENDING,
             created_at=datetime.now()
         )
@@ -198,9 +233,21 @@ class JobManager:
             # Set timestamps based on status
             if status == JobStatus.RUNNING and job.started_at is None:
                 job.started_at = datetime.now()
+                # Update session to RUNNING
+                from shared.database import Database
+                db = Database()
+                db.update_crawl_session(job.session_id, status='running')
             
-            if status in (JobStatus.COMPLETED, JobStatus.FAILED):
+            elif status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED):
                 job.completed_at = datetime.now()
+                # Update session status
+                from shared.database import Database
+                db = Database()
+                db.update_crawl_session(
+                    job.session_id, 
+                    status=status.value,
+                    pages_crawled=job.pages_saved
+                )
             
             return True
     
@@ -265,8 +312,24 @@ class JobManager:
                 )
             
             # Execute crawl with the crawler
+            # Pass the progress callback to the engine if supported
             with crawler as engine:
-                result = engine.crawl_country(job.country, job.seed_urls)
+                if hasattr(engine, 'crawl_country'):
+                    # Check if crawl_country supports progress_callback
+                    import inspect
+                    sig = inspect.signature(engine.crawl_country)
+                    if 'progress_callback' in sig.parameters:
+                        result = engine.crawl_country(
+                            job.country, 
+                            job.seed_urls, 
+                            session_id=job.session_id,
+                            progress_callback=progress_callback
+                        )
+                    else:
+                        result = engine.crawl_country(job.country, job.seed_urls, session_id=job.session_id)
+                else:
+                    # Fallback for engines without context manager support or unusual interface
+                    result = engine.crawl_country(job.country, job.seed_urls, session_id=job.session_id)
             
             # Update job with final results
             self.update_job_status(
@@ -277,7 +340,7 @@ class JobManager:
                 current_url=None
             )
             
-            logger.info(f"Job {job.job_id} completed: {result.get('pages_saved', 0)} pages saved")
+            logger.info(f"Job {job.job_id} (Session: {job.session_id}) completed: {result.get('pages_saved', 0)} pages saved")
             
             return result
             
@@ -302,9 +365,7 @@ class JobManager:
 
     def process_job_sync(self, job: CrawlJob, config: dict, repository) -> Dict:
         """
-        Process a single crawl job using sync browser crawler.
-        
-        Convenience method that creates the crawler internally.
+        Process a single crawl job using the appropriate crawler engine.
         
         Args:
             job: The CrawlJob to process
@@ -313,18 +374,44 @@ class JobManager:
             
         Returns:
             Crawl result dictionary
-            
-        **Requirements: 3.1, 3.2, 3.3, 5.1**
         """
-        from services.crawler.browser import BrowserCrawlerEngine
         
         def crawler_factory(max_pages: int, max_depth: int):
             # Create a modified config with job-specific settings
             job_config = dict(config)
-            crawling = dict(job_config.get('crawling', {}))
-            crawling['max_pages_per_country'] = max_pages
-            crawling['max_depth'] = max_depth
-            job_config['crawling'] = crawling
-            return BrowserCrawlerEngine(job_config, repository)
+            
+            # Ensure 'crawling' section exists
+            if 'crawling' not in job_config:
+                job_config['crawling'] = {}
+                
+            # Apply job settings
+            job_config['crawling']['max_pages_per_country'] = max_pages
+            job_config['crawling']['max_depth'] = max_depth
+            job_config['crawling']['delay_between_requests'] = job.delay
+            
+            # Apply browser settings if needed
+            if 'browser' not in job_config:
+                    job_config['browser'] = {}
+            job_config['browser']['page_timeout_ms'] = job.timeout
+            
+            # Select engine based on mode
+            if job.crawler_mode == 'simple':
+                from services.crawler.engine import CrawlerEngine
+                # Ensure simple engine config requirements are met
+                if 'user_agent' not in job_config['crawling']:
+                    job_config['crawling']['user_agent'] = 'ImmigrationDataCrawler/1.0'
+                if 'timeout' not in job_config['crawling']:
+                    job_config['crawling']['timeout'] = job.timeout / 1000.0  # Convert ms to seconds
+                if 'keywords' not in job_config:
+                    job_config['keywords'] = [] # Default empty keywords
+                if 'exclude_patterns' not in job_config:
+                    job_config['exclude_patterns'] = []
+                if 'download_extensions' not in job_config:
+                    job_config['download_extensions'] = ['.pdf', '.doc', '.docx']
+                    
+                return CrawlerEngine(job_config, repository)
+            else:
+                from services.crawler.browser import BrowserCrawlerEngine
+                return BrowserCrawlerEngine(job_config, repository)
         
         return self.process_job(job, crawler_factory)

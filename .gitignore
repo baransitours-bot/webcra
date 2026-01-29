@@ -48,12 +48,18 @@ logs/
 data/raw/*
 data/processed/*
 data/database/*
-data/immigration.db
-data/immigration.db-shm
-data/immigration.db-wal
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/database/.gitkeep
+
+# SQLite databases (archived - system now uses MySQL)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Keep archive directory structure
+!data/archive/.gitkeep
 
 # Environment variables
 .env

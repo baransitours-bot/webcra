@@ -1,3 +1,20 @@
+# =============================================================================
+# CLASSIFIER SERVICE CONFIGURATION - BOOTSTRAP ONLY
+# =============================================================================
+# This file contains DEFAULT VALUES used to populate the database on first run.
+# After bootstrap, the DATABASE is the source of truth for all editable settings.
+#
+# CONFIGURATION PRIORITY:
+#   1. .env file (HIGHEST) - LLM_PROVIDER=openai, etc.
+#   2. Database (RUNTIME) - Settings from Settings page > LLM Settings
+#   3. This YAML file (LOWEST) - Bootstrap defaults only
+#
+# To modify LLM/classifier settings:
+#   - Go to Settings page > LLM Settings tab
+#   - Go to Classifier Settings page for schemas and prompts
+#   - Changes are saved to the database
+# =============================================================================
+
 # LLM Configuration
 llm:
   provider: "openrouter"
