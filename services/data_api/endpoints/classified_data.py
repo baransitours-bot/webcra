@@ -10,6 +10,8 @@ from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
 import json
 
+from services.data_api.auth import verify_api_key
+
 router = APIRouter(prefix="/classified-data", tags=["Classified Data"])
 
 
@@ -72,7 +74,8 @@ async def get_classified_data(
     schema_template: Optional[str] = Query(None, description="Filter by schema template"),
     fields: Optional[str] = Query(None, description="Comma-separated list of fields to return from data JSON"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum results"),
-    offset: int = Query(0, ge=0, description="Offset for pagination")
+    offset: int = Query(0, ge=0, description="Offset for pagination"),
+    key_info: dict = Depends(verify_api_key)
 ):
     """
     Get classified data with flexible filtering.
@@ -147,7 +150,10 @@ async def get_classified_data(
 
 
 @router.get("/{item_id}")
-async def get_classified_data_item(item_id: int):
+async def get_classified_data_item(
+    item_id: int,
+    key_info: dict = Depends(verify_api_key)
+):
     """
     Get a single classified data item by ID.
     
@@ -186,7 +192,8 @@ async def get_classified_data_item(item_id: int):
 
 @router.get("/types", response_model=List[ClassificationTypeResponse])
 async def get_classification_types(
-    active_only: bool = Query(True, description="Only return active types")
+    active_only: bool = Query(True, description="Only return active types"),
+    key_info: dict = Depends(verify_api_key)
 ):
     """
     Get all available classification types.
@@ -219,7 +226,10 @@ async def get_classification_types(
 
 
 @router.get("/types/{type_id}")
-async def get_classification_type(type_id: str):
+async def get_classification_type(
+    type_id: str,
+    key_info: dict = Depends(verify_api_key)
+):
     """
     Get details for a specific classification type.
     
@@ -250,7 +260,8 @@ async def get_classification_type(type_id: str):
 @router.get("/templates", response_model=List[SchemaTemplateResponse])
 async def get_schema_templates(
     type: Optional[str] = Query(None, description="Filter by classification type"),
-    active_only: bool = Query(True, description="Only return active templates")
+    active_only: bool = Query(True, description="Only return active templates"),
+    key_info: dict = Depends(verify_api_key)
 ):
     """
     Get schema templates.
@@ -285,7 +296,10 @@ async def get_schema_templates(
 
 
 @router.get("/templates/{template_id}")
-async def get_schema_template(template_id: str):
+async def get_schema_template(
+    template_id: str,
+    key_info: dict = Depends(verify_api_key)
+):
     """
     Get a specific schema template.
     
@@ -317,7 +331,8 @@ async def get_schema_template(template_id: str):
 async def get_classification_buckets(
     type: Optional[str] = Query(None, description="Filter by classification type"),
     status: Optional[str] = Query(None, description="Filter by status (pending, running, completed, failed)"),
-    limit: int = Query(50, ge=1, le=100)
+    limit: int = Query(50, ge=1, le=100),
+    key_info: dict = Depends(verify_api_key)
 ):
     """
     Get classification buckets (classification runs).
@@ -344,7 +359,9 @@ async def get_classification_buckets(
 
 
 @router.get("/stats")
-async def get_classification_stats():
+async def get_classification_stats(
+    key_info: dict = Depends(verify_api_key)
+):
     """
     Get statistics for the flexible classification system.
     
@@ -374,7 +391,10 @@ class SearchRequest(BaseModel):
 
 
 @router.post("/search")
-async def search_classified_data(request: SearchRequest):
+async def search_classified_data(
+    request: SearchRequest,
+    key_info: dict = Depends(verify_api_key)
+):
     """
     Search classified data by keyword.
     
