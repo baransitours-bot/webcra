@@ -1,12 +1,14 @@
 """
 Sync and Export Endpoints - For data synchronization with external systems
+
+Updated to use the new classified_data table instead of legacy tables.
 """
 
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+import json
 
 from shared.database import Database
 from services.data_api.auth import verify_api_key
@@ -23,14 +25,14 @@ class ExportResponse(BaseModel):
 @router.get("/changes")
 async def get_changes(
     since: str = Query(..., description="ISO datetime to get changes since (e.g., 2024-01-01T00:00:00)"),
-    tables: Optional[str] = Query("visas,general_content", description="Comma-separated tables to check"),
+    types: Optional[str] = Query("visa,general_content", description="Comma-separated classification types"),
     key_info: dict = Depends(verify_api_key)
 ):
     """
     Get data changes since a specific datetime (delta sync).
 
     - **since**: ISO datetime string (e.g., 2024-01-01T00:00:00)
-    - **tables**: Comma-separated list of tables to check (default: visas,general_content)
+    - **types**: Comma-separated classification types (default: visa,general_content)
 
     Returns created, updated items since the specified time.
     """
@@ -40,69 +42,54 @@ async def get_changes(
         raise HTTPException(status_code=400, detail="Invalid datetime format. Use ISO format.")
 
     db = Database()
-    table_list = [t.strip() for t in tables.split(',')]
+    type_list = [t.strip() for t in types.split(',')]
     changes = {}
 
     with db.get_connection() as conn:
         from sqlalchemy import text
 
-        if 'visas' in table_list:
+        for classification_type in type_list:
             result = conn.execute(text("""
-                SELECT * FROM visas
-                WHERE is_latest = TRUE AND (created_at >= :since OR updated_at >= :since)
+                SELECT * FROM classified_data
+                WHERE classification_type = :type
+                AND is_latest = TRUE
+                AND (created_at >= :since OR updated_at >= :since)
                 ORDER BY updated_at DESC
-            """), {'since': since_dt})
+            """), {'type': classification_type, 'since': since_dt})
+
             rows = [dict(row._mapping) for row in result.fetchall()]
 
             # Parse JSON fields
-            import json
             for row in rows:
-                for field in ['requirements', 'fees', 'documents_required',
-                              'timeline_stages', 'cost_breakdown', 'source_urls']:
-                    if row.get(field) and isinstance(row[field], str):
-                        row[field] = json.loads(row[field])
+                if row.get('data') and isinstance(row['data'], str):
+                    row['data'] = json.loads(row['data'])
+                if row.get('validation_errors') and isinstance(row['validation_errors'], str):
+                    row['validation_errors'] = json.loads(row['validation_errors'])
 
-            changes['visas'] = {
+            changes[classification_type] = {
                 'count': len(rows),
                 'items': rows
             }
 
-        if 'general_content' in table_list:
-            result = conn.execute(text("""
-                SELECT * FROM general_content
-                WHERE is_latest = TRUE AND (created_at >= :since OR updated_at >= :since)
-                ORDER BY updated_at DESC
-            """), {'since': since_dt})
-            rows = [dict(row._mapping) for row in result.fetchall()]
-
-            # Parse JSON fields
-            import json
-            for row in rows:
-                for field in ['key_points', 'application_links', 'metadata']:
-                    if row.get(field) and isinstance(row[field], str):
-                        row[field] = json.loads(row[field])
-
-            changes['general_content'] = {
-                'count': len(rows),
-                'items': rows
-            }
-
-        if 'countries' in table_list:
+        # Also check reference tables
+        if 'countries' in type_list:
             result = conn.execute(text("""
                 SELECT * FROM countries WHERE created_at >= :since
             """), {'since': since_dt})
+            rows = result.fetchall()
             changes['countries'] = {
-                'count': result.rowcount,
-                'items': [dict(row._mapping) for row in result.fetchall()]
+                'count': len(rows),
+                'items': [dict(row._mapping) for row in rows]
             }
 
-        if 'categories' in table_list:
+        if 'categories' in type_list:
             result = conn.execute(text("""
                 SELECT * FROM categories WHERE created_at >= :since
             """), {'since': since_dt})
+            rows = result.fetchall()
             changes['categories'] = {
-                'count': result.rowcount,
-                'items': [dict(row._mapping) for row in result.fetchall()]
+                'count': len(rows),
+                'items': [dict(row._mapping) for row in rows]
             }
 
     return {
@@ -114,128 +101,84 @@ async def get_changes(
 
 @router.get("/export")
 async def export_data(
-    tables: str = Query("visas,general_content,countries,categories",
-                        description="Comma-separated tables to export"),
+    types: str = Query("visa,general_content", description="Comma-separated classification types"),
+    include_reference: bool = Query(True, description="Include countries and categories"),
     country: Optional[str] = Query(None, description="Filter by country"),
     key_info: dict = Depends(verify_api_key)
 ):
     """
     Export all data (full sync).
 
-    - **tables**: Comma-separated list of tables to export
+    - **types**: Comma-separated classification types to export
+    - **include_reference**: Include countries and categories tables
     - **country**: Optional country filter
 
-    Returns all current data for the specified tables.
+    Returns all current data for the specified types.
     """
     db = Database()
-    table_list = [t.strip() for t in tables.split(',')]
-    export_data = {}
+    type_list = [t.strip() for t in types.split(',')]
+    export_result = {}
 
     with db.get_connection() as conn:
         from sqlalchemy import text
-        import json
 
-        if 'visas' in table_list:
+        for classification_type in type_list:
             if country:
                 result = conn.execute(text("""
-                    SELECT * FROM visas WHERE is_latest = TRUE AND country = :country
-                """), {'country': country})
+                    SELECT * FROM classified_data
+                    WHERE classification_type = :type
+                    AND is_latest = TRUE
+                    AND country = :country
+                    ORDER BY title
+                """), {'type': classification_type, 'country': country})
             else:
                 result = conn.execute(text("""
-                    SELECT * FROM visas WHERE is_latest = TRUE
-                """))
+                    SELECT * FROM classified_data
+                    WHERE classification_type = :type
+                    AND is_latest = TRUE
+                    ORDER BY title
+                """), {'type': classification_type})
 
             rows = [dict(row._mapping) for row in result.fetchall()]
+
+            # Parse JSON fields
             for row in rows:
-                for field in ['requirements', 'fees', 'documents_required',
-                              'timeline_stages', 'cost_breakdown', 'source_urls']:
-                    if row.get(field) and isinstance(row[field], str):
-                        row[field] = json.loads(row[field])
+                if row.get('data') and isinstance(row['data'], str):
+                    row['data'] = json.loads(row['data'])
+                if row.get('validation_errors') and isinstance(row['validation_errors'], str):
+                    row['validation_errors'] = json.loads(row['validation_errors'])
 
-            export_data['visas'] = rows
+            export_result[classification_type] = rows
 
-        if 'general_content' in table_list:
-            if country:
-                result = conn.execute(text("""
-                    SELECT * FROM general_content WHERE is_latest = TRUE AND country = :country
-                """), {'country': country})
-            else:
-                result = conn.execute(text("""
-                    SELECT * FROM general_content WHERE is_latest = TRUE
-                """))
-
-            rows = [dict(row._mapping) for row in result.fetchall()]
-            for row in rows:
-                for field in ['key_points', 'application_links', 'metadata']:
-                    if row.get(field) and isinstance(row[field], str):
-                        row[field] = json.loads(row[field])
-
-            export_data['general_content'] = rows
-
-        if 'countries' in table_list:
+        if include_reference:
             result = conn.execute(text("SELECT * FROM countries ORDER BY name"))
-            export_data['countries'] = [dict(row._mapping) for row in result.fetchall()]
+            export_result['countries'] = [dict(row._mapping) for row in result.fetchall()]
 
-        if 'categories' in table_list:
             result = conn.execute(text("SELECT * FROM categories ORDER BY name"))
-            export_data['categories'] = [dict(row._mapping) for row in result.fetchall()]
+            export_result['categories'] = [dict(row._mapping) for row in result.fetchall()]
 
-        if 'document_types' in table_list:
             result = conn.execute(text("SELECT * FROM document_types ORDER BY name"))
-            export_data['document_types'] = [dict(row._mapping) for row in result.fetchall()]
+            export_result['document_types'] = [dict(row._mapping) for row in result.fetchall()]
 
     return {
         "exported_at": datetime.utcnow().isoformat(),
         "filter": {"country": country} if country else None,
-        "tables": {k: {"count": len(v), "data": v} for k, v in export_data.items()}
+        "tables": {k: {"count": len(v), "data": v} for k, v in export_result.items()}
     }
 
 
-@router.get("/schema/{table_name}")
-async def get_table_schema(
-    table_name: str,
+@router.get("/schema/{type_name}")
+async def get_type_schema(
+    type_name: str,
     key_info: dict = Depends(verify_api_key)
 ):
     """
-    Get schema information for a table.
+    Get schema information for a classification type.
 
-    - **table_name**: Name of the table (visas, general_content, countries, categories)
+    - **type_name**: Classification type (visa, general_content, or reference tables)
     """
-    schemas = {
-        "visas": {
-            "table": "visas",
-            "description": "Visa programs and requirements",
-            "fields": {
-                "id": {"type": "integer", "description": "Unique identifier"},
-                "visa_type": {"type": "string", "description": "Visa name/type"},
-                "country": {"type": "string", "description": "Country code"},
-                "category": {"type": "string", "description": "Visa category", "enum": ["work", "study", "family", "tourist", "business"]},
-                "requirements": {"type": "object", "description": "Eligibility requirements"},
-                "fees": {"type": "object", "description": "Fee structure"},
-                "processing_time": {"type": "string", "description": "Processing time"},
-                "documents_required": {"type": "array", "description": "Required documents"},
-                "source_urls": {"type": "array", "description": "Source URLs"},
-                "version": {"type": "integer", "description": "Data version"},
-                "created_at": {"type": "datetime", "description": "Creation timestamp"},
-                "updated_at": {"type": "datetime", "description": "Last update timestamp"}
-            }
-        },
-        "general_content": {
-            "table": "general_content",
-            "description": "General immigration content (guides, FAQs, etc.)",
-            "fields": {
-                "id": {"type": "integer", "description": "Unique identifier"},
-                "country": {"type": "string", "description": "Country code"},
-                "title": {"type": "string", "description": "Content title"},
-                "content_type": {"type": "string", "description": "Type of content", "enum": ["guide", "faq", "process", "requirements", "timeline", "overview"]},
-                "summary": {"type": "string", "description": "Brief summary"},
-                "key_points": {"type": "array", "description": "Key takeaways"},
-                "content": {"type": "string", "description": "Full content"},
-                "source_url": {"type": "string", "description": "Source URL"},
-                "version": {"type": "integer", "description": "Data version"},
-                "created_at": {"type": "datetime", "description": "Creation timestamp"}
-            }
-        },
+    # Reference table schemas (static)
+    reference_schemas = {
         "countries": {
             "table": "countries",
             "description": "Available countries",
@@ -256,7 +199,41 @@ async def get_table_schema(
         }
     }
 
-    if table_name not in schemas:
-        raise HTTPException(status_code=404, detail=f"Schema not found for table: {table_name}")
+    if type_name in reference_schemas:
+        return reference_schemas[type_name]
 
-    return schemas[table_name]
+    # For classification types, get schema from database
+    db = Database()
+    with db.get_connection() as conn:
+        from sqlalchemy import text
+
+        # Get the default template for this type
+        result = conn.execute(text("""
+            SELECT t.type_id, t.type_name, t.description as type_description,
+                   s.template_id, s.template_name, s.schema_definition, s.description as template_description
+            FROM classification_types t
+            LEFT JOIN classification_schema_templates s
+                ON s.template_id = t.default_template_id
+            WHERE t.type_id = :type_id
+        """), {'type_id': type_name})
+
+        row = result.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Schema not found for type: {type_name}")
+
+        row_dict = dict(row._mapping)
+        schema_def = row_dict.get('schema_definition')
+        if schema_def and isinstance(schema_def, str):
+            schema_def = json.loads(schema_def)
+
+        return {
+            "type": row_dict['type_id'],
+            "type_name": row_dict['type_name'],
+            "description": row_dict['type_description'],
+            "template": {
+                "template_id": row_dict['template_id'],
+                "template_name": row_dict['template_name'],
+                "description": row_dict['template_description']
+            },
+            "fields": schema_def or {}
+        }

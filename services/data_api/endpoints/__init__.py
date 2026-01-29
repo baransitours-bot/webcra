@@ -2,17 +2,15 @@
 Data API Endpoints
 
 Includes:
-- visas: Legacy visa data endpoints
-- reference: Reference data (countries, categories)
+- reference: Reference data (countries, categories, stats)
 - sync: Synchronization and export
-- classified_data: New flexible classification system
+- classified_data: Flexible classification system (primary)
 """
 
-from . import visas
 from . import reference
 from . import sync
 
-# Import classified_data only if migration has been run
+# Import classified_data
 try:
     from . import classified_data
 except Exception:

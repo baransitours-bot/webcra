@@ -63,37 +63,6 @@ async def list_document_types(
     }
 
 
-@router.get("/general-content")
-async def list_general_content(
-    country: Optional[str] = Query(None, description="Filter by country code"),
-    content_type: Optional[str] = Query(None, description="Filter by content type"),
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    key_info: dict = Depends(verify_api_key)
-):
-    """
-    Get general immigration content (guides, FAQs, etc.)
-
-    - **country**: Filter by country code
-    - **content_type**: Filter by type (guide, faq, process, requirements, timeline, overview)
-    - **limit**: Maximum results
-    - **offset**: Pagination offset
-    """
-    db = Database()
-    content = db.get_general_content(country=country, content_type=content_type)
-
-    total = len(content)
-
-    # Convert to dict and apply pagination
-    content_list = [c.to_dict() if hasattr(c, 'to_dict') else c for c in content]
-    content_list = content_list[offset:offset + limit]
-
-    return {
-        "total": total,
-        "content": content_list
-    }
-
-
 @router.get("/stats")
 async def get_stats(
     key_info: dict = Depends(verify_api_key)
