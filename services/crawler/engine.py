@@ -256,12 +256,17 @@ class CrawlerEngine:
 
     def _is_relevant(self, text: str) -> bool:
         """Check if page contains relevant keywords"""
+        if self.config.get('keywords') is None or not self.config['keywords']:
+            return True  # No keywords configured, consider all relevant
         text_lower = text.lower()
+
         return any(kw in text_lower for kw in self.config['keywords'])
 
     def _should_exclude(self, url: str) -> bool:
         """Check if URL should be excluded"""
-        url_lower = url.lower()
+        if self.config.get('exclude_patterns') is None or not self.config['exclude_patterns']:
+            return False  # No exclude patterns, do not exclude
+        url_lower = url.lower() 
         return any(pattern in url_lower for pattern in self.config['exclude_patterns'])
 
     def reset(self):

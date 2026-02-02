@@ -164,80 +164,7 @@ class Database:
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             """))
 
-            # ============ NEW FLEXIBLE CLASSIFICATION SYSTEM ============
-
-            # Classification Types - defines what types of data can be classified
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS classification_types (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    type_id VARCHAR(100) UNIQUE NOT NULL,
-                    type_name VARCHAR(200) NOT NULL,
-                    default_template_id VARCHAR(100),
-                    description TEXT,
-                    icon VARCHAR(50) DEFAULT '📄',
-                    color VARCHAR(50) DEFAULT '#808080',
-                    is_active BOOLEAN DEFAULT TRUE,
-                    is_system BOOLEAN DEFAULT FALSE,
-                    metadata JSON,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    INDEX idx_type_active (is_active),
-                    INDEX idx_type_system (is_system)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """))
-
-            # Schema Templates - defines extraction schemas for each type
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS classification_schema_templates (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    template_id VARCHAR(100) UNIQUE NOT NULL,
-                    template_name VARCHAR(200) NOT NULL,
-                    version VARCHAR(50) NOT NULL DEFAULT '1.0',
-                    classification_type VARCHAR(100) NOT NULL,
-                    schema_definition JSON NOT NULL,
-                    description TEXT,
-                    fields_description JSON,
-                    is_active BOOLEAN DEFAULT TRUE,
-                    created_by VARCHAR(100),
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    INDEX idx_template_type (classification_type),
-                    INDEX idx_template_active (is_active),
-                    FOREIGN KEY (classification_type) REFERENCES classification_types(type_id) ON DELETE CASCADE
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """))
-
-            # Classified Data - unified storage for all extracted data
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS classified_data (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    classification_type VARCHAR(100) NOT NULL,
-                    schema_template_id VARCHAR(100) NOT NULL,
-                    data JSON NOT NULL,
-                    bucket_id VARCHAR(36),
-                    source_page_id INT,
-                    title VARCHAR(500),
-                    country VARCHAR(100),
-                    version INT DEFAULT 1,
-                    is_latest BOOLEAN DEFAULT TRUE,
-                    validation_status ENUM('pending', 'valid', 'invalid') DEFAULT 'pending',
-                    validation_errors JSON,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    INDEX idx_classified_type (classification_type),
-                    INDEX idx_classified_template (schema_template_id),
-                    INDEX idx_classified_bucket (bucket_id),
-                    INDEX idx_classified_country (country),
-                    INDEX idx_classified_latest (is_latest),
-                    INDEX idx_classified_validation (validation_status),
-                    FOREIGN KEY (classification_type) REFERENCES classification_types(type_id) ON DELETE CASCADE,
-                    FOREIGN KEY (bucket_id) REFERENCES classification_buckets(bucket_id) ON DELETE SET NULL,
-                    FOREIGN KEY (source_page_id) REFERENCES crawled_pages(id) ON DELETE SET NULL
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """))
-
-            # ============ LEGACY TABLES (To be deprecated) ============
-
-            # Structured visas with versioning (LEGACY - use classified_data instead)
+            # Structured visas with versioning
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS visas (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -518,16 +445,13 @@ class Database:
             """), {'url': url})
             return [dict(row._mapping) for row in result.fetchall()]
 
-    # ============ VISAS (DEPRECATED) ============
+    # ============ VISAS ============
 
     def save_visa(self, visa_type: str, country: str, category: str,
                   requirements: Dict, fees: Dict, processing_time: str,
                   documents_required: List = None, timeline_stages: Dict = None,
                   cost_breakdown: Dict = None, source_urls: List = None) -> int:
-        """
-        DEPRECATED: Use save_classified_data() with classification_type='visa' instead.
-        Save visa with automatic versioning
-        """
+        """Save visa with automatic versioning"""
         with self.get_connection() as conn:
             # Get max version
             result = conn.execute(text("""
@@ -566,7 +490,7 @@ class Database:
             return result.lastrowid
 
     def get_latest_visas(self, country: Optional[str] = None) -> List[Dict]:
-        """DEPRECATED: Use get_classified_data(classification_type='visa'). Get latest version of all visas"""
+        """Get latest version of all visas"""
         with self.get_connection() as conn:
             if country:
                 result = conn.execute(text("""
@@ -592,7 +516,7 @@ class Database:
             return visas
 
     def get_visas(self, country: Optional[str] = None) -> List[Visa]:
-        """DEPRECATED: Use get_classified_data(classification_type='visa'). Get visas as Visa model objects"""
+        """Get visas as Visa model objects"""
         rows = self.get_latest_visas(country)
         return load_visas_from_rows(rows)
 
@@ -606,14 +530,14 @@ class Database:
             """), {'visa_type': visa_type, 'country': country})
             return [dict(row._mapping) for row in result.fetchall()]
 
-    # ============ GENERAL CONTENT (DEPRECATED) ============
+    # ============ GENERAL CONTENT ============
 
     def save_general_content(
         self, country: str, title: str, content_type: str, summary: str,
         key_points: List[str], content: str, application_links: List[Dict[str, str]],
         source_url: str, metadata: Dict
     ) -> int:
-        """DEPRECATED: Use save_classified_data(classification_type='general_content'). Save general immigration content"""
+        """Save general immigration content with versioning"""
         with self.get_connection() as conn:
             # Get max version
             result = conn.execute(text("""
@@ -649,7 +573,7 @@ class Database:
     def get_general_content(
         self, country: Optional[str] = None, content_type: Optional[str] = None
     ) -> List['GeneralContent']:
-        """DEPRECATED: Use get_classified_data(classification_type='general_content'). Get general content"""
+        """Get general content as GeneralContent model objects"""
         from shared.models import GeneralContent
 
         with self.get_connection() as conn:
@@ -1516,41 +1440,3 @@ class Database:
                 "DELETE FROM classified_data WHERE classification_type = :type"
             ), {'type': classification_type})
             return result.rowcount
-
-    # ============ HELPER METHODS ============
-
-    def get_classified_page_ids(self) -> set:
-        """
-        Get set of page IDs that have been classified.
-        Used to determine which crawled pages have been processed.
-        """
-        with self.get_connection() as conn:
-            result = conn.execute(text("""
-                SELECT DISTINCT source_page_id FROM classified_data
-                WHERE source_page_id IS NOT NULL AND is_latest = TRUE
-            """))
-            return {row[0] for row in result.fetchall()}
-
-    def get_legacy_visa_count(self) -> int:
-        """
-        Get count of legacy visas (if table exists).
-        Used for migration status checks.
-        """
-        with self.get_connection() as conn:
-            try:
-                result = conn.execute(text("SELECT COUNT(*) FROM visas WHERE is_latest = TRUE"))
-                return result.fetchone()[0]
-            except Exception:
-                return 0
-
-    def get_legacy_general_content_count(self) -> int:
-        """
-        Get count of legacy general content (if table exists).
-        Used for migration status checks.
-        """
-        with self.get_connection() as conn:
-            try:
-                result = conn.execute(text("SELECT COUNT(*) FROM general_content WHERE is_latest = TRUE"))
-                return result.fetchone()[0]
-            except Exception:
-                return 0
