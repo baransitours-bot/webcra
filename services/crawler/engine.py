@@ -58,6 +58,16 @@ class CrawlerEngine:
             'User-Agent': config['crawling']['user_agent']
         })
 
+    def __enter__(self):
+        """Context manager entry - return self for use in with statement"""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit - cleanup resources"""
+        if self.session:
+            self.session.close()
+        return False  # Don't suppress exceptions
+
     def crawl_country(self, country_name: str, seed_urls: List[str], session_id: Optional[str] = None) -> Dict:
         """
         Crawl a country's immigration website.
